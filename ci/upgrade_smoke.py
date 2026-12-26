@@ -38,6 +38,11 @@ def main():
     user.PostMessageW.argtypes=[w.HWND,w.UINT,w.WPARAM,w.LPARAM]
     user.GetClientRect.argtypes=[w.HWND,c.POINTER(w.RECT)]
     user.IsWindowVisible.argtypes=[w.HWND]
+    user.GetWindowTextW.argtypes=[w.HWND,w.LPWSTR,c.c_int]
+    def caption(h):
+        b=c.create_unicode_buffer(1024)
+        user.GetWindowTextW(h,b,len(b))
+        return b.value
     def window(version,pid=None):
         hwnd=user.FindWindowW('PDFVectorTrim.Desktop.1',f'PDFVectorTrim {version}  ·  PDF 矢量优化')
         if not hwnd or not user.IsWindowVisible(hwnd):return None
@@ -63,8 +68,19 @@ def main():
         folder=Path(temp);src=folder/'sources';src.mkdir()
         for p in ('app','core','scripts'):shutil.copytree(root/p,src/p)
         shutil.copyfile(root/'runtime.lock.json',src/'runtime.lock.json')
+        # Surface the UI state in the temporary client's caption for headless CI only.
+        f=src/'app'/'main.c'
+        s=f.read_text(encoding='utf-8')
+        s=s.replace('updateStart(apply);','updateStart(apply);SetWindowTextW(window,updateMessage);')
+        s=s.replace('updateEvent((unsigned)wp,(const wchar_t*)lp);','updateEvent((unsigned)wp,(const wchar_t*)lp);SetWindowTextW(h,updateMessage);')
+        s=s.replace('case UPDATE_FINISH:updateEnd();','case UPDATE_FINISH:updateEnd();SetWindowTextW(h,updateMessage);')
+        f.write_text(s,encoding='utf-8')
         (src/'VERSION').write_text('0.0.0\n',encoding='ascii')
         subprocess.run([sys.executable,'scripts/build.py'],cwd=src,check=True)
+        cache=Path(os.environ['LOCALAPPDATA'])/'PDFVectorTrim'/'runtime'
+        rt=next(cache.glob('0.0.0-*'))
+        chk=subprocess.run([str(rt/'python.exe'),'-I','-B','-u',str(rt/'updates.py'),'--check'],cwd=rt,capture_output=True,timeout=40)
+        print('Embedded check',chk.returncode,chk.stdout.decode('utf8','replace')[:150],chk.stderr.decode('utf8','replace')[-480:],flush=True)
         dest=folder/'App folder';dest.mkdir()
         target=dest/'PDFVectorTrim.exe'
         shutil.copyfile(src/'dist'/target.name,target)
@@ -78,10 +94,14 @@ def main():
             print('Invoking Check for updates',flush=True)
             click(h,410,26)
             # Retry handles a slow network. While a transfer is active these controls are disabled.
-            for i in range(24):
+            for i in range(16):
                 try:proc.wait(timeout=5);break
                 except subprocess.TimeoutExpired:
-                    if window('0.0.0',proc.pid):click(h,527,349)
+                    state=caption(h)
+                    print('GUI status',state,flush=True)
+                    if state.startswith('发现新版本') or (i==1 and state.startswith('PDFVectorTrim')):
+                        click(h,527,349)
+                    if i>2 and not any(word in state for word in ['正在','连接','发现新版本']):break
             if proc.poll()!=0:raise RuntimeError('Old GUI did not exit after handoff')
             print('Old process exited. Waiting for new GUI.',flush=True)
             new=wait_for(lambda:window(version),90)
