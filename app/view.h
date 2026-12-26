@@ -2,15 +2,17 @@
 #pragma once
 #include "model.h"
 #include "vtbuild.h"
-#define PANEL 0x151618
-#define BOARD 0x1b1c20
-#define EDGE 0x303137
-#define HIGH 0xf3f4f8
-#define MID 0xadaeb9
-#define LOW 0x9799a6
-#define PURPLE 0xb2aaff
-#define MINT 0x76d6af
-#define AMBER 0xf0be7a
+static int lightUI;
+#define TONE(d,l) (lightUI?(l):(d))
+#define PANEL TONE(0x151618,0xffffff)
+#define BOARD TONE(0x1b1c20,0xf7f8fb)
+#define EDGE TONE(0x303137,0xe1e3eb)
+#define HIGH TONE(0xf3f4f8,0x20212a)
+#define MID TONE(0xadaeb9,0x555966)
+#define LOW TONE(0x9799a6,0x626676)
+#define PURPLE TONE(0xb2aaff,0x5a47cb)
+#define MINT TONE(0x76d6af,0x087c58)
+#define AMBER TONE(0xf0be7a,0x96550d)
 #define LFT 0
 #define CTR 1
 #define RGT 2
@@ -42,36 +44,42 @@ static void folderIcon(float x,float y,Ink c){
  seg(x+9,y-.5f,x+6.5f,y+6,c,1.35f);seg(x+6.5f,y+6,x-7.5f,y+6,c,1.35f);
 }
 static void header(void){
- seg(0,56.5f,W,56.5f,0x2a2b2f,1);
+ seg(0,56.5f,W,56.5f,TONE(0x2a2b2f,0xe6e7ed),1);
  logo(23,15,26);
  label(L"PDFVectorTrim",59,27.5f,137,17,650,HIGH);
- rr(195,18,58,20,5,0x212226,0x36373e,1);
- center(VT_VERSION,195,27.8f,58,11.8f,500,MID);
+ rr(195,16.5f,100,23,5.5f,TONE(0x29263d,0xf0eeff),TONE(0x464063,0xded9fc),1);
+ center(VT_EDITION,195,27.8f,100,12.6f,520,PURPLE);
  if(phase!=BUSY){
   Ink col=(showHelp==2||hot(UP_CHECK))?PURPLE:MID;
-  if(hot(UP_CHECK))rr(366,13,101,30,6,0x303037,0,0);
+  if(hot(UP_CHECK))rr(366,13,101,30,6,TONE(0x303037,0xeeeef6),0,0);
   seg(382,20,382,30,col,1.35f);seg(378,26,382,30,col,1.35f);
   seg(386,26,382,30,col,1.35f);seg(376,34,388,34,col,1.35f);
   label(L"检查更新",396,28,69,13,450,col);
  }
- if(hot(HELP)||showHelp==1)rr(480,13,30,30,6,0x303037,0,0);
+ if(hot(HELP)||showHelp==1)rr(480,13,30,30,6,TONE(0x303037,0xeeeef6),0,0);
  ring(495,28,8,hot(HELP)?HIGH:MID,1.3f);
  center(L"?",486,27.5f,18,12,600,hot(HELP)?HIGH:MID);
- seg(522,20,522,36,0x36373b,1);
- if(hot(MINI))rr(533,12,38,32,6,0x303137,0,0);
+ seg(522,20,522,36,TONE(0x36373b,0xe1e2eb),1);
+ if(hot(MINI))rr(533,12,38,32,6,TONE(0x303137,0xe1e3eb),0,0);
  if(hot(CLOSE_APP))rr(580,12,37,32,6,0xaf394a,0,0);
  seg(547,28,557,28,hot(MINI)?HIGH:MID,1.3f);
- seg(594,23.5f,603,32.5f,hot(CLOSE_APP)?HIGH:MID,1.3f);
- seg(603,23.5f,594,32.5f,hot(CLOSE_APP)?HIGH:MID,1.3f);
+ seg(594,23.5f,603,32.5f,hot(CLOSE_APP)?0xffffff:MID,1.3f);
+ seg(603,23.5f,594,32.5f,hot(CLOSE_APP)?0xffffff:MID,1.3f);
 }
 static void footer(void){
- seg(0,399.5f,W,399.5f,0x2a2b30,1);
- Ink c=0x9fa2b1;
+ seg(0,399.5f,W,399.5f,TONE(0x2a2b30,0xe6e7ed),1);
+ Ink c=TONE(0x9fa2b1,0x686e80);
  seg(25,419,32,416,c,1.25f);seg(32,416,39,419,c,1.25f);
  bez(25,419,25,426,26,429,32,432,c,1.25f);
  bez(39,419,39,426,38,429,32,432,c,1.25f);check(32,423.5f,.62f,c,1.35f);
- label(L"本机处理",47,424,62,12.5f,450,MID);dot(110,424,1.15f,0x70717e);
+ label(L"本机处理",47,424,62,12.5f,450,MID);dot(110,424,1.15f,TONE(0x70717e,0x9497a3));
  label(L"保留原文件",121,424,96,12.5f,450,MID);
+ if(outputKind){
+  const wchar_t *format=outputKind==1?L"SVG":L"PPTX";
+  wchar_t hint[80];
+  swprintf(hint,ARR(hint),L"%ls  ·  %ls",format,phase==DONE&&jobs[idx].out[0]?L"已保存至文件夹":L"仅导出文件");
+  txt(hint,352,424,248,12.5f,500,MID,RGT);return;
+ }
  rr(439,414.5f,19,19,4.5f,0x33251d,0x523724,.9f);
  center(L"Ai",439,424,19,12,650,0xffac60);
  const wchar_t *state=L"自动用 Illustrator 打开";
@@ -84,67 +92,82 @@ static void footer(void){
 static void action(int id,float x,float y,float w,const wchar_t *name,int fileIcon){
  int active=hot(id);
  focusRing(id,x,y,w,39);
- if(id==FOLDER||(id==BACK&&showHelp==2))grad(x,y,w,39,7.5f,active?0x35363e:0x292a30,active?0x2a2b31:0x222328,0x42434b);
+ if(id==FOLDER||id==COMPARE||(id==BACK&&showHelp==2))grad(x,y,w,39,7.5f,active?TONE(0x35363e,0xe9eaf4):TONE(0x292a30,0xffffff),active?TONE(0x2a2b31,0xf2f2fb):TONE(0x222328,0xf7f7fb),TONE(0x42434b,0xcfd2e0));
  else grad(x,y,w,39,7.5f,active?0x8275ef:0x766aec,active?0x7062df:0x6357d7,active?0xa69cf8:0x9289ef);
  if(fileIcon)folderIcon(x+23,y+19.5f,HIGH);
- center(name,x+(fileIcon?19:0),y+19.2f,w-(fileIcon?19:0),14,550,HIGH);
+ center(name,x+(fileIcon?19:0),y+19.2f,w-(fileIcon?19:0),14,550,(id==FOLDER||id==COMPARE||(id==BACK&&showHelp==2))?HIGH:0xffffff);
 }
 static void anchor(float x,float y,float a){
- rr(x-a/2,y-a/2,a,a,1.1f,0x282642,0xc0baff,1.45f);
+ rr(x-a/2,y-a/2,a,a,1.1f,TONE(0x282642,0xffffff),TONE(0xc0baff,0x6253d9),1.45f);
 }
 /* A document with a live cubic segment and its two control handles. */
 static void drawing(Ink bg){
  for(int i=44;i>0;i--){
   float ratio=(float)i/44;
-  oval(312,153,229*ratio,70*ratio,mixInk(bg,0x353058,(1-ratio)*(1-ratio)));
+  oval(312,153,229*ratio,70*ratio,mixInk(bg,TONE(0x353058,0xdfdbff),(1-ratio)*(1-ratio)));
  }
  for(int j=-4;j<=4;j++)for(int i=-16;i<=16;i++){
   float a=1-(float)i*i/264-(float)j*j/18;
-  if(a>0)dot(312+14*i,154+14*j,.85f,mixInk(bg,0x514d6d,a*.9));
+  if(a>0)dot(312+14*i,154+14*j,.85f,mixInk(bg,TONE(0x514d6d,0xb9b6dc),a*.9));
  }
- rr(276,126,57,65,6,0x202034,0x444162,1);
- rr(283,119,57,66,6,0x26263e,0x615b90,1);
- grad(291,112,55,67,6,0x484567,0x292840,0xb1ace7);
- for(int y=123;y<179;y+=11)seg(292,y,345,y,0x4a476b,.55f);
- for(int x=302;x<346;x+=11)seg(x,113,x,178,0x4a476b,.55f);
- for(int i=0;i<17;i++)seg(331+i,111,347,111+i,mixInk(bg,0x353058,.21),1.6f);
- seg(331,112,346,127,0xc8c2ff,1.1f);
- seg(331,112,331,123,0xbcb7f1,1.05f);
- bez(331,123,331,126,332,127,335,127,0xbcb7f1,1.05f);
- seg(335,127,346,127,0xbcb7f1,1.05f);
- seg(223,144,269,176,0x918bd3,1.08f);
- seg(354,145,402,177,0x918bd3,1.08f);
- dot(223,144,2.8f,0xb2a9ff);dot(402,177,2.8f,0xb2a9ff);
- bez(212,185,234,168,243,158,269,176,0x8b81ef,2);
- bez(269,176,312,206,315,119,354,145,0xc1baff,2.2f);
- bez(354,145,374,158.33f,396,154,412,131,0x9b90fa,2);
+ rr(276,126,57,65,6,TONE(0x202034,0xe3e1fa),TONE(0x444162,0xc8c3ec),1);
+ rr(283,119,57,66,6,TONE(0x26263e,0xedebff),TONE(0x615b90,0xaca3e6),1);
+ grad(291,112,55,67,6,TONE(0x484567,0xffffff),TONE(0x292840,0xf2f1ff),TONE(0xb1ace7,0x9083db));
+ for(int y=123;y<179;y+=11)seg(292,y,345,y,TONE(0x4a476b,0xe6e2fa),.55f);
+ for(int x=302;x<346;x+=11)seg(x,113,x,178,TONE(0x4a476b,0xe6e2fa),.55f);
+ for(int i=0;i<17;i++)seg(331+i,111,347,111+i,mixInk(bg,TONE(0x353058,0xdfdbff),.21),1.6f);
+ seg(331,112,346,127,TONE(0xc8c2ff,0x9584de),1.1f);
+ seg(331,112,331,123,TONE(0xbcb7f1,0x9989d6),1.05f);
+ bez(331,123,331,126,332,127,335,127,TONE(0xbcb7f1,0x9989d6),1.05f);
+ seg(335,127,346,127,TONE(0xbcb7f1,0x9989d6),1.05f);
+ seg(223,144,269,176,TONE(0x918bd3,0x9686dc),1.08f);
+ seg(354,145,402,177,TONE(0x918bd3,0x9686dc),1.08f);
+ dot(223,144,2.8f,TONE(0xb2a9ff,0x7663df));dot(402,177,2.8f,TONE(0xb2a9ff,0x7663df));
+ bez(212,185,234,168,243,158,269,176,TONE(0x8b81ef,0x8071e9),2);
+ bez(269,176,312,206,315,119,354,145,TONE(0xc1baff,0x6854d6),2.2f);
+ bez(354,145,374,158.33f,396,154,412,131,TONE(0x9b90fa,0x7867de),2);
  anchor(269,176,7.3f);anchor(354,145,7.3f);
  anchor(212,185,5.6f);anchor(412,131,5.6f);
 }
 static void home(void){
- int active=hot(SELECT_PDF);Ink bg=active?0x1e1e28:0x191a1e;
- rr(24.5f,80.5f,575,295,12,bg,active?0x7769d8:0x383940,1);
+ int active=hot(SELECT_PDF);Ink bg=active?TONE(0x1e1e28,0xf3f1ff):TONE(0x191a1e,0xf9f9fc);
+ rr(24.5f,76.5f,575,248,12,bg,active?0x7769d8:TONE(0x383940,0xd8dae6),1);
  drawing(bg);
- center(L"拖入 PDF 开始优化",34,229,W-68,22,620,HIGH);
- center(L"每次最多 24 份，单个文件不超过 384 MB",34,262,W-68,13.5f,400,MID);
- focusRing(SELECT_PDF,221,297,182,40);
- grad(221,297,182,40,8,active?0x897cf4:0x776aef,active?0x7062df:0x6155d6,active?0xafa8ff:0x998df7);
- folderIcon(244,317,0xffffff);
- label(L"选择 PDF",263,316.5f,75,14.5f,580,0xffffff);
- rr(338,307,33,20,4.3f,0x6155c3,0x988fec,.8f);
- center(L"Ctrl",338,317,33,11.5f,500,0xf0edff);
- rr(375,307,18,20,4.3f,0x6155c3,0x988fec,.8f);
- center(L"O",375,317,18,11.5f,500,0xf0edff);
+ center(L"拖入 PDF 或图片",34,221,W-68,21,620,HIGH);
+ center(L"PDF  ·  PNG  ·  JPG  ·  WebP     /     每次最多 24 份",34,248,W-68,13,400,MID);
+ focusRing(SELECT_PDF,221,268,182,39);
+ grad(221,268,182,39,8,active?0x897cf4:0x776aef,active?0x7062df:0x6155d6,active?0xafa8ff:0x998df7);
+ folderIcon(243,287.5f,0xffffff);
+ label(L"选择文件",262,287,75,14,580,0xffffff);
+ rr(338,277,33,20,4.3f,0x6155c3,0x988fec,.8f);
+ center(L"Ctrl",338,287,33,11.5f,500,0xf0edff);
+ rr(375,277,18,20,4.3f,0x6155c3,0x988fec,.8f);
+ center(L"O",375,287,18,11.5f,500,0xf0edff);
+ rr(24,341,304,40,8,BOARD,EDGE,1);
+ const wchar_t *modes[]={L"Illustrator",L"SVG",L"PPTX"};
+ const float left[]={27,154,238},width[]={127,84,87};
+ for(int i=0;i<3;i++){
+  int id=TO_AI+i;
+  float x=left[i],w=width[i];
+  focusRing(id,x,344,w,34);
+  if(outputKind==i)rr(x,344,w,34,6,TONE(0x39354e,0xe8e5ff),TONE(0x575173,0xcec9fa),.9f);
+  else if(hot(id))rr(x,344,w,34,6,TONE(0x2b2c33,0xedeef8),0,0);
+  center(modes[i],x,361,w,13.7f,560,i==outputKind?PURPLE:MID);
+ }
+ focusRing(FIGURES,449,345,151,32);
+ rr(460,353,16,16,4,figuresOnly?0x7464dc:BOARD,hot(FIGURES)||figuresOnly?PURPLE:LOW,1);
+ if(figuresOnly)check(468,361,.9f,0xffffff,1.7f);
+ label(L"只提取论文插图",486,361,114,13.4f,470,hot(FIGURES)?HIGH:MID);
 }
 static void busy(void){
  wchar_t s[64],t[64];swprintf(s,ARR(s),L"%d%%",percent);
- rr(24.5f,80.5f,575,295,12,0x191a1e,0x383940,1);
- drawing(0x191a1e);
- center(num?jobs[idx].name:L"准备 PDF",64,223,W-128,18,600,HIGH);
+ rr(24.5f,80.5f,575,295,12,TONE(0x191a1e,0xf9f9fc),TONE(0x383940,0xd8dae6),1);
+ drawing(TONE(0x191a1e,0xf9f9fc));
+ center(num?jobs[idx].name:L"准备图稿",64,223,W-128,18,600,HIGH);
  label(statusText,77,272,408,13.5f,450,MID);
  txt(s,485,272,62,14,600,PURPLE,RGT);
- rr(77,293,470,5,2.5f,0x363641,0,0);
- if(percent)rr(77,293,4.7f*percent,5,2.35f,0x9386ff,0,0);
+ rr(77,293,470,5,2.5f,TONE(0x363641,0xe4e5ee),0,0);
+ if(percent)rr(77,293,4.7f*percent,5,2.35f,TONE(0x9386ff,0x7160e4),0,0);
  if(expected>1){
   swprintf(t,ARR(t),L"第 %d 份，共 %d 份",num?num:1,expected);
   center(t,35,331,W-70,13,500,MID);
@@ -152,15 +175,15 @@ static void busy(void){
 }
 static void pageArrow(int id,float x,int enabled,int sign){
  focusRing(id,x,81,32,30);
- rr(x,81,32,30,6,enabled&&hot(id)?0x353641:0x202126,0x33343c,1);
- Ink c=enabled?HIGH:0x575965;
+ rr(x,81,32,30,6,enabled&&hot(id)?TONE(0x353641,0xe8e8f7):TONE(0x202126,0xfafaff),TONE(0x33343c,0xdcddeb),1);
+ Ink c=enabled?HIGH:TONE(0x575965,0xa5a8b6);
  seg(x+16-2*sign,91.5f,x+16+2*sign,96,c,1.5f);
  seg(x+16+2*sign,96,x+16-2*sign,100.5f,c,1.5f);
 }
 static void result(void){
  Row *j=&jobs[idx];int ok=j->out[0]!=0,err=j->error[0]!=0,copy=j->mode==UNCHANGED;
  Ink c=err?AMBER:copy?PURPLE:MINT;
- const wchar_t *title=!ok?L"未生成副本":j->mode==VECTOR?L"轮廓合并完成":copy?L"已保留原样副本":L"常规压缩完成";
+ const wchar_t *title=!ok?L"未生成副本":j->mode==AS_SVG?L"SVG 已导出":j->mode==AS_PPTX?L"PPTX 已导出":j->mode==VECTOR?L"轮廓合并完成":copy?L"已保留原样副本":L"常规压缩完成";
  dot(38,96,12,mixInk(PANEL,c,.13));ring(38,96,11.5f,c,1.25f);
  if(err){seg(38,90,38,97,c,1.8f);dot(38,101,1.1f,c);}
  else check(38,96,1.1f,c,1.9f);
@@ -170,12 +193,12 @@ static void result(void){
   pageArrow(PREV,477,idx>0,-1);pageArrow(NEXT,567,idx+1<num,1);
   center(s,509,96,58,13,520,MID);
  }
- label(j->name,26,132,497,13.8f,450,MID);
- txt(j->pages,528,132,70,13,450,MID,RGT);
+ label(j->name,26,132,348,13.8f,450,MID);
+ txt(j->pages,380,132,218,13,450,MID,RGT);
  if(ok){
-  rr(24.5f,157.5f,575,111,10,BOARD,0x34353b,1);
+  rr(24.5f,157.5f,575,111,10,BOARD,TONE(0x34353b,0xe0e1ec),1);
   label(L"原文件",44,183,122,12.5f,450,MID);
-  label(L"副本",265,183,120,12.5f,450,MID);
+  label(j->mode>=AS_SVG?L"导出总计":L"副本",265,183,120,12.5f,450,MID);
   label(j->input,43,220,163,25.5f,620,HIGH);
   seg(211,219,230,219,LOW,1.5f);
   seg(224,213,230,219,LOW,1.5f);seg(224,225,230,219,LOW,1.5f);
@@ -183,25 +206,26 @@ static void result(void){
   Ink pct=j->delta[0]=='-'?MINT:j->delta[0]=='+'?AMBER:MID;
   rr(485,198,94,33,8,mixInk(BOARD,pct,.1),mixInk(BOARD,pct,.25),1);
   center(j->delta,485,214.5f,94,16,600,pct);
-  rr(44,246,153,3,1.5f,0x595a66,0,0);
-  rr(265,246,153,3,1.5f,0x303139,0,0);
-  rr(265,246,j->ratio<196?3:153*(j->ratio/10000.f),3,1.5f,copy?0x595a66:0x9d93ff,0,0);
+  rr(44,246,153,3,1.5f,TONE(0x595a66,0x84889b),0,0);
+  rr(265,246,153,3,1.5f,TONE(0x303139,0xe4e5ed),0,0);
+  rr(265,246,j->ratio<196?3:153*(j->ratio/10000.f),3,1.5f,copy?TONE(0x595a66,0x84889b):TONE(0x9d93ff,0x695add),0,0);
   label(j->desc,26,287,573,13.3f,450,HIGH);
-  label(j->hint,26,309,573,12.4f,400,LOW);
+  const wchar_t *note=hot(COMPARE)?L"在副本旁保存本地 HTML，内含原稿和副本的页面预览。":err?j->error:j->hint;
+  label(note,26,309,573,12.4f,400,err?AMBER:LOW);
   action(FOLDER,24,330,148,L"打开文件夹",1);
-  if(err)wrapText(j->error,191,331,249,50,12.5f,AMBER);
+  if(comparable(j))action(COMPARE,226,330,172,reviewBusy?L"正在生成对比页":L"对比原稿",0);
   else center(basenameOf(j->out),181,349,265,12.4f,450,LOW);
  }else{
-  rr(24.5f,157.5f,575,143,10,BOARD,0x34353b,1);
+  rr(24.5f,157.5f,575,143,10,BOARD,TONE(0x34353b,0xe0e1ec),1);
   label(L"处理提示",44,186,500,14,600,AMBER);
   wrapText(j->error,44,205,535,84,14,HIGH);
  }
- action(SELECT_PDF,456,330,144,ok?L"继续选择":L"重新选择",0);
+ action(SELECT_PDF,456,330,144,L"返回首页",0);
 }
 static void helpView(void){
- label(L"如何处理 PDF",26,95,433,20,600,HIGH);
- const wchar_t *m[]={L"轮廓合并",L"常规压缩",L"原样副本"};
- const wchar_t *d[]={L"合并成对的填充与描边，保留曲线形状和控制手柄。",L"压缩绘图指令，不减少路径，编辑速度可能不变。",L"遇到特殊结构或未通过校验时，保留原有内容。"};
+ label(L"导入与导出",26,95,433,20,600,HIGH);
+ const wchar_t *m[]={L"Illustrator",L"SVG / PPTX",L"论文插图"};
+ const wchar_t *d[]={L"打开 PDF 副本。图片先描摹为 SVG，文字转轮廓。",L"多页分存 SVG，或合成一个含原生形状的 PPTX。",L"按图注提取，需复核。选 Illustrator 会打开 SVG。"};
  Ink c[]={MINT,PURPLE,MID};
  rr(24.5f,130.5f,575,166,10,BOARD,EDGE,1);
  for(int i=0;i<3;i++){
@@ -209,16 +233,16 @@ static void helpView(void){
   label(m[i],58,y,94,14,570,HIGH);label(d[i],150,y,439,13.5f,400,MID);
   if(i!=2)seg(44,y+27.5f,580,y+27.5f,EDGE,1);
  }
- label(L"副本默认保存在原稿旁的 VectorTrim 文件夹。",26,337,435,13.5f,450,MID);
+ label(L"每份最多 384 MB、80 页。导出至原稿旁的 VectorTrim。",26,337,435,13.5f,450,MID);
  label(L"Ctrl + O  选择文件      ←  →  查看结果      Esc  返回",26,363,434,12.5f,400,LOW);
  action(BACK,474,330,124,L"返回",0);
 }
 static void linkCard(int id,float x,float w,const wchar_t *title,const wchar_t *address){
- const int active=hot(id);Ink tint=active?0xd1caff:PURPLE;
+ const int active=hot(id);Ink tint=active?TONE(0xd1caff,0x4531b5):PURPLE;
  focusRing(id,x,241,w,64);
- rr(x+.5f,241.5f,w-1,63,9,active?0x282639:BOARD,active?0x7f73db:0x35363c,1);
+ rr(x+.5f,241.5f,w-1,63,9,active?TONE(0x282639,0xf0eeff):BOARD,active?TONE(0x7f73db,0x9183e5):TONE(0x35363c,0xdedfeb),1);
  const float u=x+28,v=273;
- rr(u-15,v-15,30,30,8,active?0x3c365e:0x2a283d,0,0);
+ rr(u-15,v-15,30,30,8,active?TONE(0x3c365e,0xded8ff):TONE(0x2a283d,0xece9ff),0,0);
  if(id==LINK_REPO){
   seg(u-4,v-4,u-4,v+4,tint,1.45f);
   bez(u-4,v+4,u-4,v,u+5,v+2,u+5,v-3.5f,tint,1.45f);

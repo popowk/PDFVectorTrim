@@ -49,10 +49,15 @@ def payload():
         with zipfile.ZipFile(loc) as z:
             for info in z.infolist():
                 if not info.is_dir():add(info.filename,z.read(info))
-    for n in ['engine.py','illustrator.py','markers.py','run.py','updates.py','diagnostics.py']:
+    for n in ['engine.py','illustrator.py','markers.py','run.py','updates.py','diagnostics.py','probe.py','resources.py','review.py','artwork.py','exports.py','drawingml.py','vectors.py']:
         b=Path('core',n).read_bytes()
         compile(b,n,'exec')
         add(n,b)
+    sys.path.insert(0,str(ROOT/'core'))
+    from drawingml import blank
+    add('blank.pptx',blank())
+    add('VTracer-LICENSE.txt',Path('docs/VTracer-LICENSE.txt').read_bytes())
+    add('review.html',Path('core/review.html').read_text(encoding='utf-8').encode('utf-8'))
     add('VERSION',(version+'\n').encode('ascii'))
     out=bytearray(b'VTB1'+struct.pack('<I',len(inputs)))
     for name,b in sorted(inputs.values()):

@@ -164,7 +164,7 @@ class Tests(unittest.TestCase):
             self.assertNotEqual(Path(q['O']),files[i])
             self.assertTrue(Path(q['O']).is_file())
         self.assertIn('E',records[2]);self.assertNotIn('O',records[2])
-        self.assertEqual(records[1]['V'],'3 页')
+        self.assertTrue(records[1]['V'].endswith('3 页'))
         self.assertEqual(records[-1]['G'],'10000')
         self.assertEqual(records[-1]['R'],'0%')
         self.assertEqual([f.read_bytes() for f in files],original)

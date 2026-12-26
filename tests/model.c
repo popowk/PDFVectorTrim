@@ -2,10 +2,14 @@
 #include <assert.h>
 #include "../app/model.h"
 int main(void){
+ assert(!wcscmp(VT_TITLE,L"PDFVectorTrim  ·  许乘凤专用版"));
  assert(phase==HOME&&hit(313,195)==SELECT_PDF&&hit(318,320)==SELECT_PDF);
  assert(hit(495,27)==HELP&&hit(599,29)==CLOSE_APP&&hit(550,30)==MINI);
  assert(tabNext(0)==SELECT_PDF);
- focusId=SELECT_PDF;assert(tabNext(0)==UP_CHECK);
+ focusId=SELECT_PDF;assert(tabNext(0)==TO_AI);
+ assert(hit(88,360)==TO_AI&&hit(176,360)==TO_SVG&&hit(265,360)==TO_PPTX);
+ assert(hit(480,360)==FIGURES&&outputKind==0&&!figuresOnly);
+ focusId=FIGURES;assert(tabNext(0)==UP_CHECK);
  startJob(3);
  assert(hit(318,320)==NONE&&hit(145,350)==NONE&&tabNext(0)==HELP);
  receive('F',L"volcano.pdf");receive('P',L"69 核对文字");
@@ -20,6 +24,11 @@ int main(void){
  assert(!jobs[idx].out[0]&&hit(62,350)==NONE&&hit(524,350)==SELECT_PDF);
  assert(hit(490,98)==PREV&&hit(572,95)==NEXT);
  idx=0;assert(hit(490,98)==NONE&&hit(581,95)==NEXT&&hit(62,350)==FOLDER);
+ receive('I',L"orig.pdf");
+ receive('X',L"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef 123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0");
+ assert(hit(300,350)==COMPARE);
+ reviewBusy=1;assert(!hit(300,350)&&!hit(572,95)&&!tabNext(0));reviewBusy=0;
+ receive('X',L"bad");assert(hit(300,350)==NONE);
  assert(!wcscmp(basenameOf(jobs[idx].out),L"volcano-VT.pdf"));
  assert(jobs[idx].sent&&jobs[idx].mode==VECTOR&&jobs[idx].ratio==118);
  idx=2;assert(jobs[idx].mode==COMPRESSED&&!jobs[idx].sent&&!jobs[idx].error[0]);
