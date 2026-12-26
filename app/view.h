@@ -66,29 +66,6 @@ static void header(void){
  seg(594,23.5f,603,32.5f,hot(CLOSE_APP)?0xffffff:MID,1.3f);
  seg(603,23.5f,594,32.5f,hot(CLOSE_APP)?0xffffff:MID,1.3f);
 }
-static void footer(void){
- seg(0,399.5f,W,399.5f,TONE(0x2a2b30,0xe6e7ed),1);
- Ink c=TONE(0x9fa2b1,0x686e80);
- seg(25,419,32,416,c,1.25f);seg(32,416,39,419,c,1.25f);
- bez(25,419,25,426,26,429,32,432,c,1.25f);
- bez(39,419,39,426,38,429,32,432,c,1.25f);check(32,423.5f,.62f,c,1.35f);
- label(L"本机处理",47,424,62,12.5f,450,MID);dot(110,424,1.15f,TONE(0x70717e,0x9497a3));
- label(L"保留原文件",121,424,96,12.5f,450,MID);
- if(outputKind){
-  const wchar_t *format=outputKind==1?L"SVG":L"PPTX";
-  wchar_t hint[80];
-  swprintf(hint,ARR(hint),L"%ls  ·  %ls",format,phase==DONE&&jobs[idx].out[0]?L"已保存至文件夹":L"仅导出文件");
-  txt(hint,352,424,248,12.5f,500,MID,RGT);return;
- }
- rr(439,414.5f,19,19,4.5f,0x33251d,0x523724,.9f);
- center(L"Ai",439,424,19,12,650,0xffac60);
- const wchar_t *state=L"自动用 Illustrator 打开";
- if(!showHelp&&phase==DONE){
-  if(jobs[idx].sent)state=L"已发送至 Illustrator";
-  else if(jobs[idx].error[0])state=L"未发送至 Illustrator";
- }
- txt(state,463,424,137,12.5f,450,MID,RGT);
-}
 static void action(int id,float x,float y,float w,const wchar_t *name,int fileIcon){
  int active=hot(id);
  focusRing(id,x,y,w,39);
@@ -266,7 +243,7 @@ static void updatesView(void){
  Ink shade=updateState==UP_FAIL?AMBER:updateState==UP_OK?MINT:PURPLE;
  dot(48,159,4,shade);
  label(updateMessage,63,159,516,15,570,shade);
- label(L"更新时校验程序并备份旧版，完成后自动重启。",44,196,532,13,440,MID);
+ label(L"自动校验并解压 ZIP，备份当前程序后替换并重启。",44,196,532,13,440,MID);
  linkCard(LINK_REPO,24,348,L"GitHub 项目",L"github.com/popowk/PDFVectorTrim");
  linkCard(LINK_SITE,384,216,L"官方网站",L"https://tmd.pet/");
  if(upRunning)center(L"请保持窗口打开",24,349,576,13,480,MID);
@@ -278,5 +255,4 @@ static void updatesView(void){
 static void drawUI(void){
  rr(0,0,W,H,0,PANEL,0,0);header();
  if(showHelp==2)updatesView();else if(showHelp)helpView();else if(phase==HOME)home();else if(phase==BUSY)busy();else result();
- footer();
 }

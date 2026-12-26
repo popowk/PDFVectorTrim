@@ -2,7 +2,7 @@
 
 给 Adobe Illustrator 准备可编辑的 PDF 副本，也能将论文插图和独立图片导出为 SVG 或原生可编辑的 PPTX。支持 Windows x64，优先查找 Illustrator 31.0.1，也可调用其他 31.x 版本。无需安装扩展。
 
-[下载 Windows 单文件版](https://github.com/popowk/PDFVectorTrim/releases/latest/download/PDFVectorTrim.exe) · [正式版本与校验值](https://github.com/popowk/PDFVectorTrim/releases) · [反馈问题](https://github.com/popowk/PDFVectorTrim/issues)
+[下载 Windows x64 ZIP](https://github.com/popowk/PDFVectorTrim/releases/latest/download/PDFVectorTrim-Windows-x64.zip) · [正式版本与校验值](https://github.com/popowk/PDFVectorTrim/releases) · [反馈问题](https://github.com/popowk/PDFVectorTrim/issues)
 
 ![浅色和深色界面预览](docs/desktop.png)
 
@@ -10,7 +10,7 @@
 
 ## 使用
 
-1. 将 `PDFVectorTrim.exe` 放进可写的本地文件夹，双击启动。窗口跟随 Windows 应用的浅色或深色模式，切换后不必重启。
+1. 下载 `PDFVectorTrim-Windows-x64.zip`，右键选择「全部解压」，在可写的本地文件夹里双击 `PDFVectorTrim.exe`。窗口跟随 Windows 应用的浅色或深色模式，切换后不必重启。
 2. 从窗口底部选择输出格式，拖入 PDF、PNG、JPEG 或 WebP，也可按 Ctrl+O 选择。每批最多 24 份，每份不超过 384 MB、80 页。直接把文件拖到 EXE 图标上时默认使用 Illustrator。
 3. 图稿默认保存在原稿旁的 `VectorTrim` 文件夹。已有同名文件会自动编号。无权限时尝试用户主目录。按左右键查看批量结果，点击「打开文件夹」找到输出。按 Esc 返回首页。
 4. 在 Illustrator 内用 V 移动对象、A 调整锚点、T 修改仍为文本的内容。建议另存为新的 AI 工作稿。再次拖入原文件会生成新副本，不会同步到原稿。
@@ -57,11 +57,13 @@ SVG 和 PPTX 均可离线导出，无需安装 Illustrator 或 PowerPoint。选�
 
 「检查更新」页有两个常驻入口，点击 [GitHub 项目](https://github.com/popowk/PDFVectorTrim) 或 [官方网站](https://tmd.pet/) 即可在默认浏览器中打开。也可以按 Tab 选择，再按回车打开。检查失败时链接仍然可用。
 
-从多文件版首次升级需要手动下载新 EXE。后续在右上角选择「检查更新」，如有新版，点「更新并重启」。程序只在查询版本和下载更新时联网。点击外部链接会调用默认浏览器。两者都不传送图稿、文件名或路径。
+**首次从 1.0.3 或更早版本升级** 请关闭旧程序，手动下载并解压 ZIP 一次。此前的更新器仅识别以 EXE 发布的版本。
 
-更新器只接受本仓库 GitHub Releases 提供的更高正式版本，核对固定资产名、HTTPS 下载来源、大小、GitHub SHA-256、x64 程序资源和版本。替换前执行离线自检，等待当前窗口退出，同目录备份后替换并重启。如替换后的自检失败，会尝试恢复旧程序。保留的 `.bak` 可改回 `.exe` 手动恢复。目录不可写、网络失败、校验不一致或多个实例占用时，停止安装。请勿用管理员权限绕过限制。
+**自 1.0.4 起** 在右上角选择「检查更新」，如有新版，点「更新并重启」。程序会自动下载、校验并解压，无需自己处理临时文件。程序只在查询版本和下载更新时联网。点击外部链接会调用默认浏览器。两者都不传送图稿、文件名或路径。
 
-程序尚未做 Authenticode 签名。哈希验证依赖 GitHub 仓库和 HTTPS 的可信性，保护不了发布账号或构建环境被接管的情况。
+更新器只接受本仓库 GitHub Releases 提供的更高正式版本，核对 ZIP 文件名、HTTPS 下载来源、大小和 GitHub 提供的 SHA-256。仅允许压缩包根目录下的一个 PDFVectorTrim.exe。解压后另行核对程序类型、版本和落盘内容。替换前执行离线自检，等待当前窗口退出，同目录备份后替换并重启。如替换后的自检失败，会尝试恢复旧程序。保留的 `.bak` 可改回 `.exe` 手动恢复。目录不可写、网络失败、校验不一致或多个实例占用时，停止安装。请勿用管理员权限绕过限制。
+
+发布页的 SHA256SUMS.txt 列出 ZIP 和解压后 EXE 的校验值。程序尚未做 Authenticode 签名，打包为 ZIP 后 Windows 仍可能提示发布者未知。哈希验证依赖 GitHub 仓库和 HTTPS 的可信性，保护不了发布账号或构建环境被接管的情况。
 
 ## 参考项目
 
@@ -86,7 +88,7 @@ python scripts/build.py
 python -I -B -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-Windows 上可用 `PDFVectorTrim.exe --self-test` 验证内置运行组件，或用 `PDFVectorTrim.exe --no-open "drawing.pdf"` 测试生成副本。在 --no-open 后添加 --svg 或 --pptx 可测试导出，再加 --figures 可测试图注定位。测试命令不启动 Illustrator。仓库中的 Windows 工作流运行原生窗口与替换测试，通过后按 VERSION 发布新版本，不覆盖已有版本。
+构建的压缩包为 `dist/PDFVectorTrim-Windows-x64.zip`。Windows 上可用 `PDFVectorTrim.exe --self-test` 验证内置运行组件，或用 `PDFVectorTrim.exe --no-open "drawing.pdf"` 测试生成副本。在 --no-open 后添加 --svg 或 --pptx 可测试导出，再加 --figures 可测试图注定位。测试命令不启动 Illustrator。仓库中的 Windows 工作流运行原生窗口与替换测试，通过后按 VERSION 发布新版本，不覆盖已有版本。
 
 [仓库自动合并和版本保留规则](docs/maintenance.md)
 
