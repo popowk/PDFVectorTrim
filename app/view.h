@@ -243,7 +243,7 @@ static void updatesView(void){
  Ink shade=updateState==UP_FAIL?AMBER:updateState==UP_OK?MINT:PURPLE;
  dot(48,159,4,shade);
  label(updateMessage,63,159,516,15,570,shade);
- label(L"自动校验并解压 ZIP，备份当前程序后替换并重启。",44,196,532,13,440,MID);
+ label(L"先校验 ZIP，再交给 Windows 安全检查。通过后备份并更新。",44,196,532,13,440,MID);
  linkCard(LINK_REPO,24,348,L"GitHub 项目",L"github.com/popowk/PDFVectorTrim");
  linkCard(LINK_SITE,384,216,L"官方网站",L"https://tmd.pet/");
  if(upRunning)center(L"请保持窗口打开",24,349,576,13,480,MID);

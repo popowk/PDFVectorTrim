@@ -75,7 +75,7 @@ static DWORD WINAPI worker(void *unused){
  (void)unused;
  DWORD code=1;
  tell('P',L"2 正在校验内置组件");
- if(!runtime())tell('E',L"无法准备内置组件。请检查用户目录权限和磁盘空间。");
+ if(!runtime())tell('E',L"组件缺失或无法核验，已停止。请查看安全软件记录。");
  else{
   wchar_t owner[64];
   StringCchPrintfW(owner,CNT(owner),L"%llu",(unsigned long long)(UINT_PTR)window);
@@ -86,7 +86,7 @@ static DWORD WINAPI worker(void *unused){
 }
 static DWORD WINAPI updater(void *param){
  int apply=param!=NULL;
- if(!runtime())tell('e',L"无法准备内置组件。请检查文件和磁盘空间。");
+ if(!runtime())tell('e',L"组件缺失或无法核验，已停止。请查看安全软件记录。");
  else{
   wchar_t args[180];
   if(apply)StringCchPrintfW(args,CNT(args),L"--apply %ls",offer);

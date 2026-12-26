@@ -49,7 +49,7 @@ def payload():
         with zipfile.ZipFile(loc) as z:
             for info in z.infolist():
                 if not info.is_dir():add(info.filename,z.read(info))
-    for n in ['engine.py','illustrator.py','markers.py','run.py','updates.py','diagnostics.py','probe.py','resources.py','review.py','artwork.py','exports.py','drawingml.py','vectors.py']:
+    for n in ['engine.py','illustrator.py','markers.py','run.py','updates.py','winsafety.py','diagnostics.py','probe.py','resources.py','review.py','artwork.py','exports.py','drawingml.py','vectors.py']:
         b=Path('core',n).read_bytes()
         compile(b,n,'exec')
         add(n,b)

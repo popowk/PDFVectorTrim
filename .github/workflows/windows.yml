@@ -2,7 +2,7 @@ name: Windows build and release
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/windows.yml', 'ci/latest.py', 'VERSION', 'runtime.lock.json', 'app/**', 'core/**', 'tests/**', 'scripts/**']
+    paths: ['.github/workflows/windows.yml', 'ci/latest.py', 'ci/scan_release.py', 'VERSION', 'runtime.lock.json', 'app/**', 'core/**', 'tests/**', 'scripts/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,7 +15,11 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 20
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      zip_sha: ${{ steps.hashes.outputs.zip_sha }}
+      runtime_sha: ${{ steps.hashes.outputs.runtime_sha }}
+      runtime_bytes: ${{ steps.hashes.outputs.runtime_bytes }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -37,6 +41,61 @@ jobs:
           .\build\model-test.exe
       - name: PDF, update and Windows integration tests
         run: python -I -B -m unittest discover -s tests -p "test_*.py" -v
+      - name: Record the exact Windows package
+        id: hashes
+        shell: pwsh
+        run: |
+          "zip_sha=$((Get-FileHash dist/PDFVectorTrim-Windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "runtime_sha=$((Get-FileHash build/runtime.bin -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "runtime_bytes=$((Get-Item build/runtime.bin).Length)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-candidate
+          path: |
+            dist/PDFVectorTrim-Windows-x64.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  scan:
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 38
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-candidate
+          path: dist
+      - name: Scan ZIP, EXE and embedded files with official ClamAV databases
+        env:
+          BUILD_ZIP_SHA: ${{ needs.windows.outputs.zip_sha }}
+          RUNTIME_SHA: ${{ needs.windows.outputs.runtime_sha }}
+          RUNTIME_BYTES: ${{ needs.windows.outputs.runtime_bytes }}
+        run: python3 ci/scan_release.py
+  publish:
+    needs: [windows, scan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-candidate
+          path: dist
+      - name: Verify exact bytes again before publishing
+        env:
+          BUILD_ZIP_SHA: ${{ needs.windows.outputs.zip_sha }}
+        run: |
+          python3 -c "import os,sys; sys.path.insert(0,'ci'); import scan_release as s; s.verify(s.ROOT/'dist',os.environ['BUILD_ZIP_SHA'])"
       - name: Publish only a new stable version
         env:
           GH_TOKEN: ${{ github.token }}
@@ -64,4 +123,4 @@ jobs:
       - name: Verify the published ZIP and embedded binary before removing older releases and tags
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python ci/latest.py
+        run: python3 ci/latest.py

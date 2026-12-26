@@ -57,6 +57,14 @@ def disposable(folder,transport):
         f=src/'core'/'updates.py'
         s=f.read_text(encoding='utf-8')
         f.write_text(s.replace('def latest(fetch=request):',transport+'\ndef latest(fetch=request):'),encoding='utf-8')
+    # Unattended CI has no user to grant a Windows security prompt. Cancel
+    # only in this disposable client. Never substitute a successful scan.
+    f=src/'core'/'updates.py'
+    s=f.read_text(encoding='utf-8')
+    f.write_text(s.replace('def progress(key,msg):',
+        '''def progress(key,msg):
+    if msg=='等待 Windows 安全确认':
+        raise winsafety.SecurityError('测试用户取消 Windows 安全确认')'''),encoding='utf-8')
     # Expose UI status only in this test client's window caption. Do not alter production builds.
     f=src/'app'/'main.c'
     s=f.read_text(encoding='utf-8')
@@ -71,6 +79,23 @@ def disposable(folder,transport):
     target=dest/u.EXE
     shutil.copyfile(src/'dist'/u.EXE,target)
     return target
+
+def probe_host(folder):
+    """Check whether this hosted agent can scan ordinary text, independently of the application."""
+    control=folder/'scan-control.txt'
+    control.write_bytes(b'PDFVectorTrim CI - a plain text control document.\r\n')
+    try:
+        u.winsafety.scan(control.read_bytes(),str(control))
+        print('Windows AMSI accepted plain text',flush=True)
+        return None
+    except u.winsafety.SecurityError as exc:
+        message=str(exc)
+        if message.startswith(('Windows 未完成扫描，','Windows 安全扫描服务不可用，')):
+            print('Windows scan unavailable for independent plain text control:',message,flush=True)
+            return message
+        raise
+    finally:
+        control.unlink(missing_ok=True)
 
 def main():
     if os.name!='nt' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted' or os.environ.get('GITHUB_REPOSITORY')!=u.REPO:
@@ -118,6 +143,7 @@ def main():
         old=sha(target)
         normalized=u.local_executable(str(target))
         print('Test path normalized:',normalized!=target,'same file:',normalized.samefile(target),flush=True)
+        host_error=probe_host(folder)
         marker=dest/'untouched.pdf';marker.write_bytes(b'File preservation check')
         prior=sha(marker)
         proc=subprocess.Popen([str(target)],cwd=dest)
@@ -134,6 +160,16 @@ def main():
                 if not started and state=='ready':
                     click(h,527,349)
                     started=True
+                # Treat a system outage only as a test of the blocked path. This
+                # requires the exact same failure on a separate benign input.
+                # A detection or an unexplained app-specific failure is fatal.
+                if started and (state=='测试用户取消 Windows 安全确认' or
+                                (host_error and state==host_error)):
+                    if proc.poll() is not None or sha(target)!=old or sha(marker)!=prior:
+                        raise RuntimeError('Prior files changed on cancelled security check')
+                    wait_for(lambda:set(dest.iterdir())=={target,marker},8)
+                    print('PASS Windows refusal verified: prior app and artwork intact; no replacement. Successful upgrade was not exercised.',flush=True)
+                    return
                 if state and any(t in state for t in ('失败','拒绝','错误','异常','取消','已停止','无法','未能','不匹配','请将','请把','目录联接','暂时','不完整','未替换')):break
                 time.sleep(.25)
             if not started or proc.poll()!=0:raise RuntimeError('Update handoff failed')
