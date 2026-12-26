@@ -103,3 +103,20 @@ jobs:
           TESTED_BASE: ${{ needs.check.outputs.base }}
           BRANCH: ${{ github.event.pull_request.head.ref || github.ref_name }}
         run: python3 ci/merge.py
+      - name: Retry a pending release after a release workflow repair
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTED_HEAD: ${{ needs.check.outputs.head }}
+          TESTED_BASE: ${{ needs.check.outputs.base }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --quiet --no-tags origin main
+          git merge-base --is-ancestor "$TESTED_HEAD" FETCH_HEAD || exit 0
+          # Changes with a new VERSION are already dispatched by ci/merge.py.
+          git diff --quiet "$TESTED_BASE" FETCH_HEAD -- VERSION || exit 0
+          git diff --quiet "$TESTED_BASE" FETCH_HEAD -- ci/scan_release.py .github/workflows/windows.yml && exit 0
+          version=$(git show FETCH_HEAD:VERSION | tr -d '\r\n')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          tag=$(git ls-remote --refs origin "refs/tags/v$version")
+          if [[ -z "$tag" ]]; then gh workflow run windows.yml --ref main; fi
