@@ -18,10 +18,16 @@ class ReleasePolicy(unittest.TestCase):
                        'TESTED_BASE':'c'*40,'BRANCH':'test/next'}),patch.object(merge,'git',return_value=new),patch.object(merge,'api') as api:
             merge.main()
             api.assert_not_called()
+    def test_fresh_branch_stays_available(self):
+        head='a'*40
+        with patch.dict(merge.os.environ,{'GITHUB_REPOSITORY':'popowk/PDFVectorTrim','TESTED_HEAD':head,
+                       'TESTED_BASE':head,'BRANCH':'test/fresh'}),patch.object(merge,'git',side_effect=['',head]),patch.object(merge,'api') as api:
+            merge.main()
+            api.assert_not_called()
     def test_draft_stays_open(self):
         head='a'*40;base='b'*40
         with patch.dict(merge.os.environ,{'GITHUB_REPOSITORY':'popowk/PDFVectorTrim','TESTED_HEAD':head,
-                       'TESTED_BASE':base,'BRANCH':'test/draft'}),patch.object(merge,'git',side_effect=['',head,base]),patch.object(merge,'api',return_value=[{'draft':True}]) as api:
+                       'TESTED_BASE':base,'BRANCH':'test/draft'}),patch.object(merge,'git',side_effect=['',head,'1',base]),patch.object(merge,'api',return_value=[{'draft':True}]) as api:
             merge.main()
             self.assertEqual(api.call_count,1)
             self.assertEqual(api.call_args.args[0],'pulls')

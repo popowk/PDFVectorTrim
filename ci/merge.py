@@ -32,6 +32,9 @@ def main():
     if tip(ref)!=head:
         print('Superseded branch head, no changes')
         return
+    if head==base or git('rev-list','--count',base+'..'+head)=='0':
+        print('No new commits on this branch. Nothing to merge or delete.')
+        return
     if tip('refs/heads/main')!=base:
         print('Main advanced. Recheck this branch against the new base.')
         api('actions/workflows/integrate.yml/dispatches','-X','POST','-f','ref='+name)
