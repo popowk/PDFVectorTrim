@@ -14,7 +14,7 @@ static int fileMatches(const wchar_t *path,const BYTE *src,DWORD size){
                       FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_SEQUENTIAL_SCAN,NULL);
  if(f==INVALID_HANDLE_VALUE)return 0;
  BY_HANDLE_FILE_INFORMATION meta={0};int good=GetFileInformationByHandle(f,&meta)&&
-  !(meta.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)&&!meta.nFileSizeHigh&&meta.nFileSizeLow==size;
+  meta.nNumberOfLinks==1&&!(meta.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)&&!meta.nFileSizeHigh&&meta.nFileSizeLow==size;
  BYTE data[32768];
  for(DWORD k=0;good&&k<size;){
   DWORD n=0,want=size-k>(DWORD)sizeof(data)?(DWORD)sizeof(data):size-k;
@@ -23,6 +23,31 @@ static int fileMatches(const wchar_t *path,const BYTE *src,DWORD size){
   k+=n;
  }
  CloseHandle(f);return good;
+}
+/* The runtime is closed to additional files and links. Validate the full tree,
+ * including importable Windows DLLs and Python modules outside the manifest. */
+static int countFiles(const wchar_t *path,DWORD *left,int level){
+ wchar_t pattern[1050],child[1050];
+ if(level>16||FAILED(StringCchPrintfW(pattern,CNT(pattern),L"%ls\\*",path)))return 0;
+ WIN32_FIND_DATAW item;
+ HANDLE search=FindFirstFileW(pattern,&item);
+ if(search==INVALID_HANDLE_VALUE)return 0;
+ int ok=1,seen=0;
+ do{
+  if(!wcscmp(item.cFileName,L".")||!wcscmp(item.cFileName,L".."))continue;
+  if(item.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT){ok=0;break;}
+  if(item.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY){
+   if(FAILED(StringCchPrintfW(child,CNT(child),L"%ls\\%ls",path,item.cFileName))||
+      !countFiles(child,left,level+1)){ok=0;break;}
+  }else{
+   if(!*left){ok=0;break;}
+   --*left;
+  }
+  seen=1;
+ }while(FindNextFileW(search,&item));
+ if(GetLastError()!=ERROR_NO_MORE_FILES)ok=0;
+ FindClose(search);
+ return ok&&seen;
 }
 static int payloadFiles(const wchar_t *root,int create){
  HRSRC r=FindResourceW(NULL,MAKEINTRESOURCEW(320),RT_RCDATA);
@@ -58,7 +83,7 @@ static int payloadFiles(const wchar_t *root,int create){
   if(!fileMatches(full,data+cur,length))return 0;
   cur+=length;
  }
- return cur==size;
+ return cur==size&&countFiles(root,&n,0)&&!n;
 }
 static int runtime(void){
  wchar_t home[MAX_PATH],base[640],stage[768];unsigned char rand[8];
@@ -66,13 +91,15 @@ static int runtime(void){
  if(FAILED(StringCchPrintfW(base,CNT(base),L"%ls\\PDFVectorTrim",home))||!normalDir(base,1))return 0;
  if(FAILED(StringCchCatW(base,CNT(base),L"\\runtime"))||!normalDir(base,1))return 0;
  if(FAILED(StringCchPrintfW(core,CNT(core),L"%ls\\%ls",base,VT_CACHE)))return 0;
- if(normalDir(core,0)&&payloadFiles(core,0))return 1;
+ /* Never recreate a missing or quarantined member of an existing installation. */
+ if(GetFileAttributesW(core)!=INVALID_FILE_ATTRIBUTES)
+  return normalDir(core,0)&&payloadFiles(core,0);
+ if(GetLastError()!=ERROR_FILE_NOT_FOUND)return 0;
  if(BCryptGenRandom(NULL,rand,sizeof(rand),BCRYPT_USE_SYSTEM_PREFERRED_RNG))return 0;
  ULONGLONG nonce=0;memcpy(&nonce,rand,sizeof(rand));
  if(FAILED(StringCchPrintfW(stage,CNT(stage),L"%ls-%016llx",core,nonce)))return 0;
  if(!CreateDirectoryW(stage,NULL)||!normalDir(stage,0)||!payloadFiles(stage,1))return 0;
  if(MoveFileW(stage,core))return 1;
- /* Concurrent first launch or a damaged prior cache. Do not overwrite that tree. */
- SET(core,stage);
- return 1;
+ /* Concurrent first launch may have finished first. Never execute from staging. */
+ return normalDir(core,0)&&payloadFiles(core,0);
 }

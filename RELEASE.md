@@ -1,10 +1,10 @@
-## PDFVectorTrim 1.0.4 · Windows x64
+## PDFVectorTrim 1.0.5 · Windows x64
 
-[下载 PDFVectorTrim-Windows-x64.zip](https://github.com/popowk/PDFVectorTrim/releases/latest/download/PDFVectorTrim-Windows-x64.zip)
+[下载 Windows x64 ZIP](https://github.com/popowk/PDFVectorTrim/releases/latest/download/PDFVectorTrim-Windows-x64.zip)
 
-- 压缩包内只有一个 PDFVectorTrim.exe。请先解压到可写的本地文件夹，再双击启动。
-- 1.0.3 及更早版本只识别单独发布的 EXE。首次升级请关闭旧程序，下载并解压 ZIP，确认新程序可用后再换掉旧程序。
-- 从 1.0.4 开始，点击「检查更新 → 更新并重启」，程序会下载并校验 ZIP，自动解压，检查程序版本并执行启动自检。备份旧程序后再替换、重启。整个过程不会改动图稿。
-- 去掉窗口底部状态栏，保留格式选择和论文插图选项。系统明暗主题、默认用 Illustrator 打开、独立导出 SVG 和 PPTX 均保持不变。
+- 正式发布前会检查 ZIP、EXE 和内置文件。安全扫描未完成或未通过时，发布停止。
+- 从本版发起更新时，程序会先请求 Windows 扫描和附件策略检查。系统如需确认会弹窗。未获许可、扫描不可用或文件被隔离时，更新停止，现有程序和图稿保持原样。
+- 已有的运行目录出现组件缺失、异常改动或额外文件时，程序停止处理，不会自动补回缺失的单个组件。
+- 保留原有的单文件 ZIP、Illustrator、SVG 和 PPTX 工作流。
 
-程序未进行 Windows 代码签名。ZIP 和程序的 SHA-256 可在同一发布页的 SHA256SUMS.txt 中核对。压缩包不能保证消除 Windows 安全提示。
+1.0.4 收到过 360 木马告警。请勿恢复或运行被隔离的程序。该告警尚未获得 360 复核结论，本版也没有 Windows 代码签名。若本版出现告警，请保持隔离，记录检测名称和文件哈希并通过 [360 官方页面](https://open.soft.360.cn/report.php) 反馈。

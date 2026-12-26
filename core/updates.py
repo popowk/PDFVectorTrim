@@ -24,6 +24,9 @@ import zipfile
 import zlib
 
 ROOT=Path(__file__).resolve().parent
+# The embedded interpreter runs isolated. Import only from its verified runtime.
+if __name__=="__main__":sys.path.insert(0,str(ROOT))
+import winsafety
 CURRENT=((ROOT/'VERSION') if (ROOT/'VERSION').is_file() else ROOT.parent/'VERSION').read_text(encoding='ascii').strip()
 REPO='popowk/PDFVectorTrim'
 API=f'https://api.github.com/repos/{REPO}/releases/latest'
@@ -297,14 +300,34 @@ def swap(target,staged,backup,prior,next_sha,test=self_test,launch=restart):
             raise UpdateError('更新失败，已保留并重新打开原版本。') from e
         raise UpdateError('程序状态发生变化，请检查同目录下的 .bak 备份。') from e
 
+def check_staged(staged,digest):
+    try:
+        info=staged.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink==1 and
+                not (getattr(info,'st_file_attributes',0)&stat.FILE_ATTRIBUTE_REPARSE_POINT)
+                and info.st_size<=MAX_SIZE,'新版文件属性异常，已停止更新。')
+        data=staged.read_bytes()
+        require(sha(data)==digest,'安全检查期间文件内容改变，已停止更新。')
+        return data
+    except OSError as exc:
+        raise UpdateError('新版已移除或无法访问，已停止。请查看防护记录。') from exc
+
 def install(release):
     target,wait=parent()
     old=target.read_bytes();inspect_pe(old,CURRENT)
     staged,exe_sha=download(release,target)
     handed=False;backup=None
     try:
+        # Never execute a candidate until Windows has had the opportunity to
+        # scan, label, or quarantine it. Check the bytes again after the OS call.
+        candidate=check_staged(staged,exe_sha)
+        try:winsafety.approve(staged,release.url,candidate,progress)
+        except winsafety.SecurityError as exc:raise UpdateError(str(exc)) from exc
+        del candidate
+        check_staged(staged,exe_sha)
         progress('t','正在检查新版能否正常启动')
         self_test(staged)
+        check_staged(staged,exe_sha)
         backup=backup_original(target,old)
         progress('z','正在替换并重启')
         handed=True
@@ -327,8 +350,12 @@ def main(args):
             require(result and args[1:]==[result.version,result.sha,str(result.size)],'发布内容已变化，请重新检查更新。')
             install(result)
     except UpdateError as e:progress('e',e)
-    except PermissionError:progress('e','目录不可写或文件被占用，请关闭其他实例再试。')
+    except PermissionError:progress('e','文件被拦截或目录不可写，请检查防护记录和目录权限。')
     except (urllib.error.URLError,TimeoutError,ConnectionError):progress('e','无法连接 GitHub，请检查网络后重试。')
+    except OSError as exc:
+        if getattr(exc,'winerror',0) in (225,226):
+            progress('e','安全软件已拦截本次更新，请查看防护记录。')
+        else:progress('e','更新文件无法访问，原程序未替换。')
     except Exception:progress('e','未能校验或安装此版本，原程序未替换。')
 
 if __name__=='__main__':main(sys.argv[1:])

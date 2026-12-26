@@ -13,8 +13,10 @@
 
 发布应用时应在同一次提交里修改 `VERSION` 和 `RELEASE.md`。版本采用三个整数，以 `v` 开头的 Git 标签对应正式版。版本号未变时，不覆盖已发布的安装文件。
 
-新版构建与测试通过后，自动发布 `PDFVectorTrim-Windows-x64.zip` 和 `SHA256SUMS.txt`，再从 GitHub 下载。核对 ZIP 的来源、文件大小和 GitHub 的 SHA-256，然后回读唯一的 EXE，核对程序身份和版本，并分别验证压缩包和程序的 SHA-256。核验成功后删除较早的正式 Release 和对应版本标签，保留最新正式版。草稿、无关标签和用户电脑上的文件不参与清理。
+Windows 构建与测试通过后，独立的 Linux 作业会核对 ZIP 和内置运行环境的 SHA-256。通过只读挂载和断网的 ClamAV 容器扫描 ZIP、EXE 及逐个导出的内置文件。发现威胁、病毒库过期、超出扫描上限、扫描记录不全或校验失败均停止发布。病毒扫描不等同于厂商复核。
 
-分支检查在临时 Windows 环境中用这次生成的 ZIP 测试自动解压、替换和重启，不会操作用户的文件。需要验证线上下载时，可从 Actions 手动运行 ZIP upgrade smoke test。
+发布作业会重新核对同一份构建产物，然后自动发布 `PDFVectorTrim-Windows-x64.zip` 和 `SHA256SUMS.txt`，再从 GitHub 下载。核对 ZIP 的来源、文件大小和 GitHub 的 SHA-256，然后回读唯一的 EXE，核对程序身份和版本，并分别验证压缩包和程序的 SHA-256。核验成功后删除较早的正式 Release 和对应版本标签，保留最新正式版。草稿、无关标签和用户电脑上的文件不参与清理。
+
+分支检查在临时 Windows 环境中用这次生成的 ZIP 测试自动解压、替换和重启，不会操作用户的文件。如果运行环境没有可用的 Windows 扫描服务，或系统要求人工确认，无人值守测试会验证取消后仍保留原程序和图稿，并与完成自动更新的结果分开记录。需要验证线上下载时，可从 Actions 手动运行 ZIP upgrade smoke test。
 
 [自动合并](../.github/workflows/integrate.yml) · [Windows 构建和发布](../.github/workflows/windows.yml) · [发布保留规则](../ci/latest.py)

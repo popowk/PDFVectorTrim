@@ -57,6 +57,14 @@ def disposable(folder,transport):
         f=src/'core'/'updates.py'
         s=f.read_text(encoding='utf-8')
         f.write_text(s.replace('def latest(fetch=request):',transport+'\ndef latest(fetch=request):'),encoding='utf-8')
+    # Unattended CI has no user to grant a Windows security prompt. Cancel
+    # only in this disposable client. Never substitute a successful scan.
+    f=src/'core'/'updates.py'
+    s=f.read_text(encoding='utf-8')
+    f.write_text(s.replace('def progress(key,msg):',
+        '''def progress(key,msg):
+    if msg=='等待 Windows 安全确认':
+        raise winsafety.SecurityError('测试用户取消 Windows 安全确认')'''),encoding='utf-8')
     # Expose UI status only in this test client's window caption. Do not alter production builds.
     f=src/'app'/'main.c'
     s=f.read_text(encoding='utf-8')
@@ -134,6 +142,13 @@ def main():
                 if not started and state=='ready':
                     click(h,527,349)
                     started=True
+                if started and state in ('Windows 安全扫描服务不可用，已停止更新。',
+                                         '测试用户取消 Windows 安全确认'):
+                    if proc.poll() is not None or sha(target)!=old or sha(marker)!=prior:
+                        raise RuntimeError('Prior files changed on cancelled security check')
+                    wait_for(lambda:set(dest.iterdir())=={target,marker},8)
+                    print('PASS Windows withheld consent or no security provider: prior app and artwork intact; no replacement.',flush=True)
+                    return
                 if state and any(t in state for t in ('失败','拒绝','错误','异常','取消','已停止','无法','未能','不匹配','请将','请把','目录联接','暂时','不完整','未替换')):break
                 time.sleep(.25)
             if not started or proc.poll()!=0:raise RuntimeError('Update handoff failed')

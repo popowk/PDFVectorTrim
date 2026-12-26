@@ -100,8 +100,9 @@ class PackageTests(unittest.TestCase):
         release=u.Release('2.0.0','unused',123456,'a'*64)
         with patch.object(u,'parent',return_value=(self.target,lambda:True)),patch.object(u,'inspect_pe'), \
              patch.object(u,'download',return_value=(staged,u.sha(staged.read_bytes()))), \
-             patch.object(u,'self_test'),patch.object(u,'progress'),patch.object(u,'swap') as swap:
+             patch.object(u,'self_test'),patch.object(u.winsafety,'approve') as approve,patch.object(u,'progress'),patch.object(u,'swap') as swap:
             u.install(release)
+            approve.assert_called_once_with(staged,release.url,b'new application',u.progress)
             self.assertEqual(swap.call_args.args[-1],u.sha(b'new application'))
             self.assertFalse(staged.exists())
 if __name__=='__main__':unittest.main()

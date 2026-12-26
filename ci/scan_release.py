@@ -1,0 +1,108 @@
+"""Read-only inspection of the exact Windows artifact before release."""
+import os
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "core"))
+from updates import ARCHIVE, CURRENT, EXE, read_package, sha
+
+
+def verify(folder, digest):
+    package = folder / ARCHIVE
+    if sha(package.read_bytes()) != digest:
+        raise ValueError("Build and scan ZIP differ")
+    with package.open("rb") as stream:
+        binary = read_package(stream, CURRENT)
+    sums = (folder / "SHA256SUMS.txt").read_text(encoding="ascii").splitlines()
+    if sums != [digest + "  " + ARCHIVE, sha(binary) + "  " + EXE]:
+        raise ValueError("Release checksums do not match")
+    return binary
+
+
+def stage(dist, dest, digest, payload_digest, length):
+    """Use fixed paths for the EXE and numeric names for the embedded files."""
+    binary = verify(dist, digest)
+    shutil.copyfile(dist / ARCHIVE, dest / ARCHIVE)
+    (dest / EXE).write_bytes(binary)
+    if not 8 < length <= len(binary):
+        raise ValueError("Bad payload length")
+    offsets = [m.start() for m in re.finditer(b'VTB1', binary)]
+    if len(offsets) > 32:
+        raise ValueError("Unexpected payload markers")
+    offsets = [i for i in offsets if i + length <= len(binary)
+               and sha(binary[i:i + length]) == payload_digest]
+    if len(offsets) != 1:
+        raise ValueError("Embedded runtime does not match the Windows build")
+    block = memoryview(binary)[offsets[0]:offsets[0]+length]
+    count, = struct.unpack_from("<I", block, 4)
+    if not 10 < count <= 600:
+        raise ValueError("Bad runtime count")
+    p = 8
+    members = dest / "runtime"
+    members.mkdir()
+    for i in range(count):
+        a, b = struct.unpack_from("<II", block, p)
+        p += 8
+        if not 0 < a < 128 or p + a + b > len(block):
+            raise ValueError("Bad runtime entry")
+        name = bytes(block[p:p+a]).decode("ascii")
+        suffix = Path(name).suffix
+        if not re.fullmatch(r'(?:\.[A-Za-z0-9_+-]{1,32})?', suffix):
+            raise ValueError("Unexpected suffix")
+        p += a
+        (members / (str(i) + suffix)).write_bytes(block[p:p+b])
+        p += b
+    if p != len(block):
+        raise ValueError("Runtime bytes not accounted for")
+    print("Prepared Windows ZIP, EXE and", count, "runtime members", flush=True)
+    return sum(f.stat().st_size > 0 for f in dest.rglob('*') if f.is_file())
+
+
+def check_summary(log, expected):
+    scanned = re.search(r'^Scanned files:\s*(\d+)\s*$', log, re.M)
+    if (not scanned or int(scanned[1]) < expected
+            or not re.search(r'^Infected files:\s*0\s*$', log, re.M)
+            or re.search(r'(^ERROR|\bFOUND\b|^Total errors:\s*[1-9])', log, re.M)):
+        raise RuntimeError("Incomplete or unsuccessful release scan")
+
+
+def main():
+    dist = ROOT / "dist"
+    digest = os.environ["BUILD_ZIP_SHA"]
+    with tempfile.TemporaryDirectory(prefix="scan-pdfvectortrim-") as d:
+        expected = stage(dist, Path(d), digest, os.environ["RUNTIME_SHA"],
+                         int(os.environ["RUNTIME_BYTES"]))
+        # Pull the official image with its regularly updated signature databases.
+        # No credentials, workspace, or network inside the scanning container.
+        image = "clamav/clamav:1.5"
+        subprocess.run(["docker", "pull", image], check=True)
+        image_id = subprocess.check_output(["docker", "image", "inspect", "--format",
+                                            "{{.Id}}", image], text=True).strip()
+        if not re.fullmatch('sha256:[a-f0-9]{64}', image_id):
+            raise RuntimeError("Unexpected image identifier")
+        args = ["docker", "run", "--rm", "--network=none", "--read-only",
+                "--cap-drop=ALL", "--security-opt=no-new-privileges",
+                "--user", f"{os.getuid()}:{os.getgid()}",
+                "--mount", f"type=bind,src={d},dst=/scan,readonly",
+                "--tmpfs", "/tmp:rw,noexec,nosuid,size=2048m", "--entrypoint", "clamscan",
+                image_id, "--recursive", "--infected", "--stdout", "--official-db-only=yes",
+                "--fail-if-cvd-older-than=7", "--alert-exceeds-max=yes",
+                "--max-filesize=256M", "--max-scansize=3800M", "--max-files=100000",
+                "--max-scantime=1050000", "/scan"]
+        run = subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             timeout=1800)
+        print(run.stdout, flush=True)
+        run.check_returncode()
+        check_summary(run.stdout, expected)
+    verify(dist, digest)
+    print("Verified scanned ZIP", digest)
+
+
+if __name__ == "__main__":
+    main()
