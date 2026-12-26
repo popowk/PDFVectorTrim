@@ -328,7 +328,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE prev,LPWSTR cmd,int show){
  RegisterClassW(&wc);
  DWORD style=WS_POPUP|WS_SYSMENU|WS_MINIMIZEBOX;
  int width=px(W),height=px(H);
- window=CreateWindowExW(WS_EX_ACCEPTFILES|WS_EX_APPWINDOW,wc.lpszClassName,L"PDFVectorTrim " VT_VERSION L"  ·  PDF 矢量优化",style,
+ window=CreateWindowExW(WS_EX_ACCEPTFILES|WS_EX_APPWINDOW,wc.lpszClassName,VT_TITLE,style,
  (GetSystemMetrics(SM_CXSCREEN)-width)/2,(GetSystemMetrics(SM_CYSCREEN)-height)/2,width,height,NULL,NULL,inst,NULL);
  if(!window){closeGfx();return 1;}
  DWORD round=2;applySystemTheme(window,1);

@@ -47,8 +47,8 @@ static void header(void){
  seg(0,56.5f,W,56.5f,TONE(0x2a2b2f,0xe6e7ed),1);
  logo(23,15,26);
  label(L"PDFVectorTrim",59,27.5f,137,17,650,HIGH);
- rr(195,18,58,20,5,TONE(0x212226,0xf3f4f8),TONE(0x36373e,0xe4e5ec),1);
- center(VT_VERSION,195,27.8f,58,11.8f,500,MID);
+ rr(195,16.5f,100,23,5.5f,TONE(0x29263d,0xf0eeff),TONE(0x464063,0xded9fc),1);
+ center(VT_EDITION,195,27.8f,100,12.6f,520,PURPLE);
  if(phase!=BUSY){
   Ink col=(showHelp==2||hot(UP_CHECK))?PURPLE:MID;
   if(hot(UP_CHECK))rr(366,13,101,30,6,TONE(0x303037,0xeeeef6),0,0);
