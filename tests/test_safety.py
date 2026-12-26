@@ -21,6 +21,10 @@ class SafetyTests(TestCase):
         for status, value in [(1,0), (-1,1), (0,-1), (0,100), (0,0x4000), (0,0x8000)]:
             self.assertRaises(safety.SecurityError, safety.require_scan, status, value)
 
+    def test_scan_failure_identifies_the_windows_error(self):
+        with self.assertRaisesRegex(safety.SecurityError, '80004005'):
+            safety.require_scan(-2147467259, 0)
+
     def test_policy_decisions(self):
         never = mock.Mock(side_effect=AssertionError("No prompt permitted"))
         safety.allow_execution(0, never)
@@ -86,6 +90,25 @@ class SafetyTests(TestCase):
             self.assertEqual(len(list((stage/'runtime').iterdir())),int.from_bytes(blob[4:8],'little'))
         with tempfile.TemporaryDirectory() as d:
             self.assertRaises(ValueError, scan_release.stage, folder, Path(d), digest,'0'*64,len(blob))
+
+    @unittest.skipUnless(os.name=='nt' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted',
+                         'scratch runtime on disposable Windows runner')
+    def test_native_windows_attachment_on_text(self):
+        class ConsentRequired(Exception):
+            pass
+        def decline(key, message):
+            self.assertEqual(message,'等待 Windows 安全确认')
+            raise ConsentRequired()
+        with tempfile.TemporaryDirectory() as d:
+            file=Path(d)/'SHA256SUMS.txt'
+            content=b'Ordinary text for the Windows attachment policy test.'
+            file.write_bytes(content)
+            src=f'https://github.com/{u.REPO}/releases/download/v{u.CURRENT}/SHA256SUMS.txt'
+            try:
+                safety.save_attachment(file,src,decline)
+            except ConsentRequired:
+                pass
+            self.assertEqual(file.read_bytes(),content)
 
     @unittest.skipUnless(os.name=='nt' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted',
                          'scratch runtime on disposable Windows runner')

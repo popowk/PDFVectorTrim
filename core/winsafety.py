@@ -16,7 +16,7 @@ class SecurityError(Exception):
 def require_scan(status, result):
     # AMSI_RESULT_CLEAN and AMSI_RESULT_NOT_DETECTED are the only clear outcomes.
     if status != 0:
-        raise SecurityError("Windows 未完成安全扫描，已停止更新。")
+        raise SecurityError(f"Windows 未完成扫描，已停止更新。({status & 0xFFFFFFFF:08X})")
     if result not in (0, 1):
         raise SecurityError("安全软件未放行新版，已停止。请查看防护记录。")
 
