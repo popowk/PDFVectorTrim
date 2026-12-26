@@ -4,6 +4,10 @@
 
 [下载 Windows 单文件版](https://github.com/popowk/PDFVectorTrim/releases/latest/download/PDFVectorTrim.exe) · [正式版本与校验值](https://github.com/popowk/PDFVectorTrim/releases) · [反馈问题](https://github.com/popowk/PDFVectorTrim/issues)
 
+![应用首页和密集线段提示预览](docs/desktop.png)
+
+[常见情况、处理边界与社区案例](docs/illustrator.md)
+
 ## 使用
 
 1. 将 `PDFVectorTrim.exe` 放进可写的本地文件夹。可以双击后拖入 PDF、按 Ctrl+O，或直接把 PDF 拖到 EXE 图标上。
@@ -33,6 +37,13 @@
 更新器只接受本仓库 GitHub Releases 提供的更高正式版本，核对固定资产名、HTTPS 下载来源、大小、GitHub SHA-256、x64 程序资源和版本。替换前执行离线自检，等待当前窗口退出，同目录备份后替换并重启。如替换后的自检失败，会尝试恢复旧程序。保留的 `.bak` 可改回 `.exe` 手动恢复。目录不可写、网络失败、校验不一致或多个实例占用时，停止安装。请勿用管理员权限绕过限制。
 
 程序尚未做 Authenticode 签名。哈希验证依赖 GitHub 仓库和 HTTPS 的可信性，保护不了发布账号或构建环境被接管的情况。
+
+<details>
+<summary>查看检查更新界面预览</summary>
+
+![检查更新预览](docs/update.png)
+
+</details>
 
 ## 开发
 
