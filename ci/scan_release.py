@@ -1,4 +1,5 @@
 """Read-only inspection of the exact Windows artifact before release."""
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
@@ -72,6 +73,23 @@ def check_summary(log, expected):
         raise RuntimeError("Incomplete or unsuccessful release scan")
 
 
+@contextmanager
+def definitions(image_id):
+    # A named volume is seeded with the signed databases from the image.
+    # The updater has no application mount and receives no repository secrets.
+    volume = subprocess.check_output(["docker", "volume", "create"], text=True).strip()
+    if not re.fullmatch(r'[a-f0-9]{64}', volume):
+        raise RuntimeError("Unexpected Docker volume name")
+    mount = f"type=volume,src={volume},dst=/var/lib/clamav"
+    try:
+        subprocess.run(["docker", "run", "--rm", "--security-opt=no-new-privileges",
+                        "--mount", mount, "--entrypoint", "freshclam", image_id,
+                        "--stdout"], check=True, timeout=240)
+        yield mount + ",readonly"
+    finally:
+        subprocess.run(["docker", "volume", "rm", volume], check=True, timeout=45)
+
+
 def main():
     dist = ROOT / "dist"
     digest = os.environ["BUILD_ZIP_SHA"]
@@ -95,11 +113,13 @@ def main():
                 "--fail-if-cvd-older-than=7", "--alert-exceeds-max=yes",
                 "--max-filesize=256M", "--max-scansize=3800M", "--max-files=100000",
                 "--max-scantime=1050000", "/scan"]
-        run = subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             timeout=1800)
-        print(run.stdout, flush=True)
-        run.check_returncode()
-        check_summary(run.stdout, expected)
+        with definitions(image_id) as mount:
+            args[3:3] = ["--mount", mount]
+            run = subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 timeout=1800)
+            print(run.stdout, flush=True)
+            run.check_returncode()
+            check_summary(run.stdout, expected)
     verify(dist, digest)
     print("Verified scanned ZIP", digest)
 
