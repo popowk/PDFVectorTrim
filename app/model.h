@@ -9,7 +9,7 @@
 #define MAX_JOB 24
 #define ARR(a) (sizeof(a)/sizeof((a)[0]))
 typedef uint32_t Ink;
-enum {NONE, SELECT_PDF, FOLDER, HELP, MINI, CLOSE_APP, PREV, NEXT, BACK, UP_CHECK, UP_APPLY};
+enum {NONE, SELECT_PDF, FOLDER, HELP, MINI, CLOSE_APP, PREV, NEXT, BACK, UP_CHECK, UP_APPLY, LINK_REPO, LINK_SITE};
 enum {HOME, BUSY, DONE};
 enum {UNCHANGED, VECTOR, COMPRESSED};
 typedef struct {
@@ -106,9 +106,19 @@ static const wchar_t *basenameOf(const wchar_t *s) {
 static int inBox(int x,int y,int l,int t,int w,int h){
  return x>=l&&x<l+w&&y>=t&&y<t+h;
 }
+/* Fixed destinations only. Update metadata never selects the browser URL. */
+static const wchar_t *linkURL(int id){
+ if(id==LINK_REPO)return L"https://github.com/popowk/PDFVectorTrim";
+ if(id==LINK_SITE)return L"https://tmd.pet/";
+ return NULL;
+}
 static int hit(int x,int y){
  if(inBox(x,y,575,0,49,56))return CLOSE_APP;
  if(inBox(x,y,529,0,46,56))return MINI;
+ if(showHelp==2){
+  if(inBox(x,y,24,241,348,64))return LINK_REPO;
+  if(inBox(x,y,384,241,216,64))return LINK_SITE;
+ }
  if(upRunning)return NONE;
  if(inBox(x,y,475,8,40,40))return HELP;
  if(phase!=BUSY&&inBox(x,y,364,9,104,38))return UP_CHECK;
@@ -129,8 +139,10 @@ static int hit(int x,int y){
 }
 static int tabNext(int backwards){
  int order[8],n=0;
- if(upRunning)return NONE;
- if(showHelp==2){order[n++]=BACK;order[n++]=updateState==UP_NEW?UP_APPLY:UP_CHECK;}
+ if(showHelp==2){
+  order[n++]=LINK_REPO;order[n++]=LINK_SITE;
+  if(!upRunning){order[n++]=BACK;order[n++]=updateState==UP_NEW?UP_APPLY:UP_CHECK;}
+ }
  else if(showHelp)order[n++]=BACK;
  else if(phase!=BUSY){
   order[n++]=SELECT_PDF;
@@ -141,7 +153,7 @@ static int tabNext(int backwards){
   }
  }
  if(phase!=BUSY&&showHelp!=2)order[n++]=UP_CHECK;
- order[n++]=HELP;
+ if(!upRunning)order[n++]=HELP;
  for(int i=0;i<n;i++)if(order[i]==focusId)return order[(i+n+(backwards?-1:1))%n];
  return order[backwards?n-1:0];
 }

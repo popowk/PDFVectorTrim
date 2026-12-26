@@ -213,17 +213,38 @@ static void helpView(void){
  label(L"Ctrl + O  选择文件      ←  →  查看结果      Esc  返回",26,363,434,12.5f,400,LOW);
  action(BACK,474,330,124,L"返回",0);
 }
+static void linkCard(int id,float x,float w,const wchar_t *title,const wchar_t *address){
+ const int active=hot(id);Ink tint=active?0xd1caff:PURPLE;
+ focusRing(id,x,241,w,64);
+ rr(x+.5f,241.5f,w-1,63,9,active?0x282639:BOARD,active?0x7f73db:0x35363c,1);
+ const float u=x+28,v=273;
+ rr(u-15,v-15,30,30,8,active?0x3c365e:0x2a283d,0,0);
+ if(id==LINK_REPO){
+  seg(u-4,v-4,u-4,v+4,tint,1.45f);
+  bez(u-4,v+4,u-4,v,u+5,v+2,u+5,v-3.5f,tint,1.45f);
+  ring(u-4,v-6,1.9f,tint,1.45f);ring(u-4,v+6,1.9f,tint,1.45f);
+  ring(u+5,v-5,1.9f,tint,1.45f);
+ }else{
+  ring(u,v,8,tint,1.35f);
+  bez(u,v-8,u-4.3f,v-6,u-4.3f,v+6,u,v+8,tint,1.15f);
+  bez(u,v-8,u+4.3f,v-6,u+4.3f,v+6,u,v+8,tint,1.15f);
+  seg(u-8,v,u+8,v,tint,1.1f);
+ }
+ label(title,x+55,263,w-93,14,570,HIGH);
+ label(address,x+55,283,w-81,12.3f,430,active?tint:MID);
+ float a=x+w-23;
+ seg(a-4,277,a+4,269,tint,1.45f);seg(a-3,269,a+4,269,tint,1.45f);seg(a+4,269,a+4,276,tint,1.45f);
+}
 static void updatesView(void){
  label(L"软件更新",26,96,220,20,620,HIGH);
  txt(L"当前版本   " VT_VERSION,325,96,272,13,450,MID,RGT);
- rr(24.5f,130.5f,575,166,10,BOARD,EDGE,1);
+ rr(24.5f,130.5f,575,96,10,BOARD,EDGE,1);
  Ink shade=updateState==UP_FAIL?AMBER:updateState==UP_OK?MINT:PURPLE;
- dot(48,164,4,shade);
- label(updateMessage,64,164,510,15,560,shade);
- seg(44,192,580,192,EDGE,1);
- label(L"从 popowk/PDFVectorTrim 获取 GitHub 正式版",44,215,536,13,450,MID);
- label(L"校验文件和版本后自动替换 EXE，并重新启动。",44,241,536,13,450,MID);
- label(L"旧版备份保存在程序旁，PDF 和 AI 工作稿不受影响。",44,267,536,13,450,MID);
+ dot(48,159,4,shade);
+ label(updateMessage,63,159,516,15,570,shade);
+ label(L"更新时校验程序并备份旧版，完成后自动重启。",44,196,532,13,440,MID);
+ linkCard(LINK_REPO,24,348,L"GitHub 项目",L"github.com/popowk/PDFVectorTrim");
+ linkCard(LINK_SITE,384,216,L"官方网站",L"https://tmd.pet/");
  if(upRunning)center(L"请保持窗口打开",24,349,576,13,480,MID);
  else{
   action(BACK,25,330,124,L"返回",0);

@@ -41,16 +41,25 @@ int main(void){
  assert(focusId==0&&percent==0&&expected==24);
  assert(hit(404,30)==UP_CHECK);
  updateStart(0);
- assert(showHelp==2&&upRunning&&hit(470,350)==NONE&&!tabNext(0));
+ assert(showHelp==2&&upRunning&&hit(470,350)==NONE&&tabNext(0)==LINK_REPO);
+ assert(hit(24,241)==LINK_REPO&&hit(371,304)==LINK_REPO&&hit(378,275)==NONE);
+ assert(hit(384,241)==LINK_SITE&&hit(599,304)==LINK_SITE&&hit(600,305)==NONE);
+ assert(!wcscmp(linkURL(LINK_REPO),L"https://github.com/popowk/PDFVectorTrim"));
+ assert(!wcscmp(linkURL(LINK_SITE),L"https://tmd.pet/")&&!linkURL(UP_APPLY));
+ focusId=LINK_REPO;assert(tabNext(0)==LINK_SITE);
+ focusId=LINK_SITE;assert(tabNext(0)==LINK_REPO);focusId=0;
  updateEvent('u',L"1.1.0 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef 31337000");
  updateEnd();
  assert(updateState==UP_NEW&&hit(475,340)==UP_APPLY&&hit(46,339)==BACK);
  updateStart(1);updateEvent('e',L"拒绝更新");updateEnd();
  assert(updateState==UP_FAIL&&hit(475,340)==UP_CHECK);
+ assert(hit(88,265)==LINK_REPO&&hit(573,276)==LINK_SITE);
  updateStart(0);updateEvent('u',L"1 bad");updateEnd();
  assert(updateState==UP_FAIL);
  updateStart(0);updateEvent('d',L"已是最新");updateEnd();
  assert(updateState==UP_OK&&hit(475,340)==UP_CHECK);
+ assert(hit(60,273)==LINK_REPO&&hit(500,273)==LINK_SITE);
+ showHelp=0;assert(hit(60,273)!=LINK_REPO&&hit(500,273)!=LINK_SITE);
  puts("Window state, event protocol, error recovery, help, keys, 24-file batch passed.");
  return 0;
 }
