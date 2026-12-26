@@ -131,6 +131,12 @@ static void pick(void){
  begin();
 }
 static void activate(HWND h,int id){
+ const wchar_t *url=linkURL(id);
+ if(url){
+  if(showHelp==2&&(INT_PTR)ShellExecuteW(h,L"open",url,NULL,NULL,SW_SHOWNORMAL)<=32)
+   MessageBoxW(h,url,L"无法打开默认浏览器，请复制网址",MB_ICONINFORMATION|MB_OK);
+  return;
+ }
  if(upRunning&&id!=MINI&&id!=CLOSE_APP)return;
  switch(id){
  case SELECT_PDF:pick();break;
@@ -188,7 +194,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
   if(id&&id==targetAt(lp))activate(h,id);return 0;
  }
  case WM_KEYDOWN:
-  if(upRunning)return 0;
+  if(upRunning&&wp!=VK_TAB&&wp!=VK_RETURN&&wp!=VK_SPACE)return 0;
   if(wp==VK_F1)activate(h,HELP);
   else if(wp==VK_TAB){focusId=tabNext(GetKeyState(VK_SHIFT)<0);hover=0;InvalidateRect(h,NULL,FALSE);}
   else if(wp==VK_ESCAPE){
