@@ -204,6 +204,26 @@ def download(release,target,fetch=request,report=progress):
         tmp.unlink(missing_ok=True)
         raise
 
+def local_executable(name):
+    """Resolve Windows 8.3 aliases, without following application or directory links."""
+    # QueryFullProcessImageName may preserve a short profile name such as RUNNER~1.
+    # Only accept ordinary local drive paths, including their extended-length spelling.
+    if name.startswith('\\\\?\\') and re.match(r'^[A-Za-z]:\\',name[4:]):
+        name=name[4:]
+    raw=Path(name)
+    require(raw.is_absolute() and re.fullmatch(r'[A-Za-z]:',raw.drive)
+            and raw.suffix.lower()=='.exe' and ':' not in name[2:],
+            '请将程序解压到本地磁盘后再更新。')
+    for entry in (raw,*raw.parents):
+        require(not entry.is_symlink() and not entry.is_junction(),
+                '程序路径包含符号链接或目录联接，请从实际目录运行。')
+    target=raw.resolve(strict=True)
+    require(target.drive.lower()==raw.drive.lower() and target.suffix.lower()=='.exe'
+            and target.is_file() and target.samefile(raw) and not target.is_symlink(),
+            '无法确认程序所在的本地路径。')
+    require(target.stat().st_size<=MAX_SIZE,'当前程序大小异常。')
+    return target
+
 def parent():
     """No caller-provided target path. Keep the real parent handle throughout the handoff."""
     require(os.name=='nt')
@@ -215,11 +235,13 @@ def parent():
     h=k.OpenProcess(0x100000|0x1000,False,os.getppid())
     require(h,'无法确认当前程序。')
     path=ctypes.create_unicode_buffer(32768);length=wintypes.DWORD(len(path))
-    require(k.QueryFullProcessImageNameW(h,0,path,ctypes.byref(length)))
-    target=Path(path.value)
-    require(target.is_absolute() and not str(target).startswith('\\\\') and target.suffix.lower()=='.exe'
-            and not target.is_symlink() and target.resolve()==target and target.stat().st_size<=MAX_SIZE,'请把程序放在可写的本地文件夹再更新。')
-    inspect_pe(target.read_bytes(),CURRENT)
+    try:
+        require(k.QueryFullProcessImageNameW(h,0,path,ctypes.byref(length)))
+        target=local_executable(path.value)
+        inspect_pe(target.read_bytes(),CURRENT)
+    except BaseException:
+        k.CloseHandle(h)
+        raise
     def wait():
         try:return k.WaitForSingleObject(h,20000)==0
         finally:k.CloseHandle(h)

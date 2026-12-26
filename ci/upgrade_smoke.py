@@ -116,13 +116,15 @@ def main():
         target=disposable(folder,transport)
         dest=target.parent
         old=sha(target)
+        normalized=u.local_executable(str(target))
+        print('Test path normalized:',normalized!=target,'same file:',normalized.samefile(target),flush=True)
         marker=dest/'untouched.pdf';marker.write_bytes(b'File preservation check')
         prior=sha(marker)
         proc=subprocess.Popen([str(target)],cwd=dest)
         try:
             h=wait_for(lambda:window(proc.pid),15)
             click(h,410,26)
-            until=time.monotonic()+270
+            until=time.monotonic()+(50 if transport else 270)
             started=False;previous=None
             while proc.poll() is None and time.monotonic()<until:
                 state=caption(h)
@@ -132,7 +134,7 @@ def main():
                 if not started and state=='ready':
                     click(h,527,349)
                     started=True
-                if state and any(t in state for t in ('失败','拒绝','错误','异常','取消','已停止','无法','未能','不匹配')):break
+                if state and any(t in state for t in ('失败','拒绝','错误','异常','取消','已停止','无法','未能','不匹配','请将','请把','目录联接','暂时','不完整','未替换')):break
                 time.sleep(.25)
             if not started or proc.poll()!=0:raise RuntimeError('Update handoff failed')
             wait_for(window,80)

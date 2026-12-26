@@ -107,6 +107,17 @@ class WindowsIntegration(unittest.TestCase):
         self.addCleanup(t.cleanup)
         self.folder=Path(t.name);self.exe=self.folder/u.EXE
         shutil.copyfile(exe,self.exe)
+    def test_short_path_maps_to_same_application(self):
+        kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+        get_short=kernel.GetShortPathNameW
+        get_short.argtypes=[ctypes.c_wchar_p,ctypes.c_wchar_p,ctypes.c_uint]
+        get_short.restype=ctypes.c_uint
+        buf=ctypes.create_unicode_buffer(32768)
+        self.assertTrue(0<get_short(str(self.exe),buf,len(buf))<len(buf))
+        self.assertEqual(u.local_executable(buf.value),self.exe.resolve(strict=True))
+        self.assertRaises(u.UpdateError,u.local_executable,'relative.exe')
+        self.assertRaises(u.UpdateError,u.local_executable,'C:\\example.pdf')
+        self.assertRaises(u.UpdateError,u.local_executable,r'\\server\share\program.exe')
     def test_only_one_executable_needed(self):
         self.assertEqual(len(list(self.folder.iterdir())),1)
         subprocess.run([str(self.exe),'--self-test'],check=True,timeout=60,cwd=self.folder)
