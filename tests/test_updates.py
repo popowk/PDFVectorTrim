@@ -11,7 +11,7 @@ next_version='.'.join(map(str,(*u.number(u.CURRENT)[:2],u.number(u.CURRENT)[2]+1
 
 def descriptor(v=next_version,raw=b'x'*66000):
     return {'tag_name':'v'+v,'prerelease':False,'draft':False,'assets':[
-        {'name':u.EXE,'state':'uploaded','browser_download_url':f'https://github.com/{u.REPO}/releases/download/v{v}/{u.EXE}',
+        {'name':u.ARCHIVE,'state':'uploaded','browser_download_url':f'https://github.com/{u.REPO}/releases/download/v{v}/{u.ARCHIVE}',
          'size':len(raw),'digest':'sha256:'+u.sha(raw)}]}
 
 class Updates(unittest.TestCase):

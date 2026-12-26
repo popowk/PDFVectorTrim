@@ -11,6 +11,7 @@ import json
 import os
 import re
 import ssl
+import stat
 import struct
 import subprocess
 import sys
@@ -19,12 +20,15 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
+import zlib
 
 ROOT=Path(__file__).resolve().parent
 CURRENT=((ROOT/'VERSION') if (ROOT/'VERSION').is_file() else ROOT.parent/'VERSION').read_text(encoding='ascii').strip()
 REPO='popowk/PDFVectorTrim'
 API=f'https://api.github.com/repos/{REPO}/releases/latest'
 EXE='PDFVectorTrim.exe'
+ARCHIVE='PDFVectorTrim-Windows-x64.zip'
 MAX_SIZE=128*1024*1024
 CDN={'release-assets.githubusercontent.com','objects.githubusercontent.com','github-releases.githubusercontent.com'}
 
@@ -55,10 +59,10 @@ def parse(doc,local=CURRENT):
     if number(v)<=number(local):return None
     assets=doc.get('assets')
     require(isinstance(assets,list))
-    matches=[a for a in assets if isinstance(a,dict) and a.get('name')==EXE]
-    require(len(matches)==1 and matches[0].get('state')=='uploaded','正式版缺少唯一的 Windows 安装文件。')
+    matches=[a for a in assets if isinstance(a,dict) and a.get('name')==ARCHIVE]
+    require(len(matches)==1 and matches[0].get('state')=='uploaded','正式版缺少唯一的 Windows ZIP 包。')
     asset=matches[0]
-    url=f'https://github.com/{REPO}/releases/download/{tag}/{EXE}'
+    url=f'https://github.com/{REPO}/releases/download/{tag}/{ARCHIVE}'
     require(asset.get('browser_download_url')==url,'下载地址与指定仓库不符。')
     sha=asset.get('digest');size=asset.get('size')
     require(isinstance(sha,str) and re.fullmatch(r'sha256:[0-9a-f]{64}',sha),'GitHub 未提供有效的 SHA-256，已停止更新。')
@@ -133,30 +137,69 @@ def progress(key,msg):
     sys.stdout.buffer.write((key+'\t'+str(msg).replace('\n',' ')+'\n').encode('utf-8'))
     sys.stdout.buffer.flush()
 
+def read_package(stream,version):
+    """Only the exact root-level regular EXE is permitted. No ZIP path is ever extracted."""
+    why='ZIP 内容异常，请重新下载官方压缩包。'
+    try:
+        stream.seek(0,os.SEEK_END)
+        length=stream.tell()
+        require(22<=length<=MAX_SIZE,why)
+        # A single standard ZIP entry, no multi-disk archives, ZIP64, comments or overlays.
+        # Bound the central directory before zipfile can allocate per-entry structures.
+        stream.seek(-22,os.SEEK_END)
+        sig,disk,start,count,total,size,offset,comment=struct.unpack('<4s4H2IH',stream.read(22))
+        require(sig==b'PK\x05\x06' and disk==start==comment==0 and count==total==1
+                and 46<=size<=4096 and offset+size+22==length,why)
+        with zipfile.ZipFile(stream,'r') as package:
+            entries=package.infolist()
+            require(len(entries)==1,why)
+            item=entries[0]
+            require(item.filename==item.orig_filename==EXE and item.header_offset==0
+                    and not (item.external_attr & 0x10) and not (item.flag_bits & 1)
+                    and stat.S_IFMT(item.external_attr>>16) in (0,stat.S_IFREG)
+                    and item.compress_type in (zipfile.ZIP_STORED,zipfile.ZIP_DEFLATED)
+                    and 65536<=item.file_size<=MAX_SIZE and 0<item.compress_size<=length,why)
+            with package.open(item,'r') as payload:
+                data=payload.read(MAX_SIZE+1)
+            require(len(data)==item.file_size,why)
+    except (zipfile.BadZipFile,zipfile.LargeZipFile,NotImplementedError,EOFError,
+            RuntimeError,ValueError,struct.error,zlib.error,OverflowError) as e:
+        raise UpdateError(why) from e
+    inspect_pe(data,version)
+    return data
+
 def download(release,target,fetch=request,report=progress):
+    """Verify GitHub's digest before unpacking. Pin the extracted EXE separately for swap()."""
     require(number(release.version)>number(CURRENT))
-    require(release.url==f'https://github.com/{REPO}/releases/download/v{release.version}/{EXE}')
+    require(release.url==f'https://github.com/{REPO}/releases/download/v{release.version}/{ARCHIVE}')
     require(65536<=release.size<=MAX_SIZE)
     deadline=time.monotonic()+240
-    out=tempfile.NamedTemporaryFile(dir=target.parent,prefix='.PDFVectorTrim-',suffix='.exe',delete=False)
-    tmp=Path(out.name)
-    try:
-        with out,fetch(release.url) as src:
+    with tempfile.TemporaryFile(dir=target.parent,prefix='.PDFVectorTrim-',suffix='.zip.part') as archive:
+        with fetch(release.url) as src:
             total=0;last=-1
             while True:
                 block=src.read(256*1024)
                 if not block:break
                 total+=len(block)
                 require(total<=release.size and time.monotonic()<=deadline,'下载超时或文件过大。')
-                out.write(block)
+                archive.write(block)
                 pct=100*total//release.size
-                if pct!=last:report('t',f'正在下载更新  {pct}%');last=pct
-            require(total==release.size,'更新文件下载不完整。')
+                if pct!=last:report('t',f'正在下载 ZIP  {pct}%');last=pct
+        require(total==release.size,'更新包下载不完整。')
+        report('t','正在校验 ZIP 完整性')
+        archive.seek(0)
+        require(hashlib.file_digest(archive,'sha256').hexdigest()==release.sha,'ZIP 的 SHA-256 不一致，已取消更新。')
+        report('t','正在解压并核对程序版本')
+        data=read_package(archive,release.version)
+    exe_sha=sha(data)
+    out=tempfile.NamedTemporaryFile(dir=target.parent,prefix='.PDFVectorTrim-',suffix='.exe',delete=False)
+    tmp=Path(out.name)
+    try:
+        with out:
+            out.write(data)
             out.flush();os.fsync(out.fileno())
-        data=tmp.read_bytes()
-        require(sha(data)==release.sha,'SHA-256 不一致，已取消更新。')
-        inspect_pe(data,release.version)
-        return tmp
+        require(not tmp.is_symlink() and sha(tmp.read_bytes())==exe_sha,'解压后的程序校验失败。')
+        return tmp,exe_sha
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
@@ -235,7 +278,7 @@ def swap(target,staged,backup,prior,next_sha,test=self_test,launch=restart):
 def install(release):
     target,wait=parent()
     old=target.read_bytes();inspect_pe(old,CURRENT)
-    staged=download(release,target)
+    staged,exe_sha=download(release,target)
     handed=False;backup=None
     try:
         progress('t','正在检查新版能否正常启动')
@@ -244,7 +287,7 @@ def install(release):
         progress('z','正在替换并重启')
         handed=True
         require(wait(),'旧版仍在运行，未替换文件。')
-        swap(target,staged,backup,sha(old),release.sha)
+        swap(target,staged,backup,sha(old),exe_sha)
     except Exception:
         if not handed:raise
         ctypes.WinDLL('user32').MessageBoxW(None,'未能完成更新。请检查原程序或同目录下的 .bak 备份。','PDFVectorTrim',0x30)

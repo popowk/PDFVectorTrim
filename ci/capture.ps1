@@ -29,6 +29,8 @@ try {
     if (!$h) { throw 'Could not find our own window' }
     $rect = New-Object ScreenCheck+Rect
     if (![ScreenCheck]::GetClientRect($h,[ref]$rect)) { throw 'Missing client rectangle' }
+    if ($rect.w * 400 -ne $rect.h * 624) { throw 'Unexpected window dimensions' }
+    Write-Host "Client size $($rect.w) x $($rect.h)"
     foreach ($i in 0,1) {
         New-ItemProperty $path -Name AppsUseLightTheme -PropertyType DWord -Value $i -Force | Out-Null
         [ScreenCheck]::SendMessageW($h,0x1a,0,0) | Out-Null

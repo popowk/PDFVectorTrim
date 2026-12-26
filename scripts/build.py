@@ -80,13 +80,25 @@ def build():
         '-luser32','-lshell32','-lgdi32','-lcomdlg32','-lcomctl32','-ladvapi32','-lversion','-lgdiplus','-ldwmapi','-lbcrypt']
     subprocess.run(zig+args,check=True)
     sys.path.insert(0,str(ROOT/'core'))
-    from updates import inspect_pe
+    from updates import ARCHIVE,EXE,inspect_pe,read_package
     data=exe.read_bytes()
     if data.count(blob)!=1 or str(ROOT).encode() in data:raise ValueError('Bundle verification')
     inspect_pe(data,version)
-    (dist/'SHA256SUMS.txt').write_text(digest(data)+'  '+exe.name+'\n',encoding='ascii')
     print('Verified',version,exe.name,len(data),digest(data))
     if os.name=='nt':
         subprocess.run([str(exe),'--self-test'],timeout=70,check=True)
+
+    package=dist/ARCHIVE
+    # Build only from the verified binary, never the contents of the dist directory.
+    entry=zipfile.ZipInfo(EXE,(2020,1,1,0,0,0))
+    entry.create_system=3
+    entry.external_attr=0o100755<<16
+    with zipfile.ZipFile(package,'w',allowZip64=False) as archive:
+        archive.writestr(entry,data,compress_type=zipfile.ZIP_DEFLATED,compresslevel=6)
+    with package.open('rb') as stream:
+        if read_package(stream,version)!=data:raise ValueError('ZIP round-trip failed')
+    zip_digest=digest(package.read_bytes())
+    (dist/'SHA256SUMS.txt').write_text(zip_digest+'  '+ARCHIVE+'\n'+digest(data)+'  '+EXE+'\n',encoding='ascii')
+    print('Verified release ZIP',package.name,package.stat().st_size,zip_digest)
 
 if __name__=='__main__':build()

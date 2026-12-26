@@ -6,6 +6,10 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import sys
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"core"))
+from updates import ARCHIVE,EXE,parse,read_package
 
 def version(tag):
     if not isinstance(tag,str) or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+',tag):
@@ -27,6 +31,20 @@ def plan(keep,releases):
 def gh(*args):
     return subprocess.check_output(['gh',*args],text=True,encoding='utf-8').strip()
 
+def verify(folder,doc,expected):
+    release=parse(doc,local='0.0.0')
+    if not release or 'v'+release.version!=expected:raise ValueError('Unexpected package version')
+    package=Path(folder)/ARCHIVE
+    if package.stat().st_size!=release.size or hashlib.sha256(package.read_bytes()).hexdigest()!=release.sha:
+        raise ValueError('Published ZIP digest or size mismatch')
+    with package.open('rb') as stream:
+        binary=read_package(stream,release.version)
+    exe_sha=hashlib.sha256(binary).hexdigest()
+    lines=(Path(folder)/'SHA256SUMS.txt').read_text(encoding='ascii').splitlines()
+    if lines!=[release.sha+'  '+ARCHIVE,exe_sha+'  '+EXE]:
+        raise ValueError('Checksum file and ZIP contents do not agree')
+    return release.sha,exe_sha
+
 def main():
     if os.environ.get('GITHUB_REPOSITORY')!='popowk/PDFVectorTrim' or os.environ.get('GITHUB_REF')!='refs/heads/main':
         raise RuntimeError('Only run on the canonical main branch')
@@ -38,15 +56,10 @@ def main():
             raise RuntimeError('Latest published stable release does not match VERSION')
         return data
     current=latest()
-    assets={a['name']:a for a in current['assets'] if a['state']=='uploaded'}
-    exe='PDFVectorTrim.exe';sums='SHA256SUMS.txt'
     with tempfile.TemporaryDirectory() as d:
-        gh('release','download',expected,'--pattern',exe,'--pattern',sums,'--dir',d)
-        data=(Path(d)/exe).read_bytes()
-        digest=hashlib.sha256(data).hexdigest()
-        if (not data.startswith(b'MZ') or len(data)!=assets[exe]['size'] or assets[exe]['digest']!='sha256:'+digest
-                or (Path(d)/sums).read_text(encoding='ascii').split()!=[digest,exe]):
-            raise RuntimeError('Published asset validation failed. No old releases removed.')
+        gh('release','download',expected,'--pattern',ARCHIVE,'--pattern','SHA256SUMS.txt','--dir',d)
+        digest,exe_sha=verify(d,current,expected)
+        print('Verified extracted application',exe_sha)
     pages=json.loads(gh('api',api+'?per_page=100','--paginate','--slurp'))
     old=plan(expected,[r for p in pages for r in p])
     print('Verified',expected,digest,'older releases',len(old))

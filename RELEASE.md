@@ -1,14 +1,10 @@
-## Windows x64 单文件版
+## PDFVectorTrim 1.0.4 · Windows x64
 
-打开程序后选好底部的输出格式，再拖入 PDF、PNG、JPG 或 WebP。默认选中 Illustrator，处理完成后自动打开新文件，原稿保持不变。
+[下载 PDFVectorTrim-Windows-x64.zip](https://github.com/popowk/PDFVectorTrim/releases/latest/download/PDFVectorTrim-Windows-x64.zip)
 
-- **Illustrator** 继续沿用原有的 PDF 副本优化和画面核对。独立图片先描摹为 SVG。
-- **SVG** 逐页生成自包含文件，保留支持的曲线和文字，原 PDF 中的位图以 PNG 数据内嵌。
-- **PPTX** 每页或每幅插图对应一张幻灯片。路径可编辑顶点，能读出的文字生成文本框。图片描摹的字会转为轮廓。
-- **只提取论文插图** 根据图注和周围的图形推测范围，默认关闭。遇到双栏、跨页或组合图，请复核边界。选 Illustrator 时用 SVG 打开提取结果。
-- **对比原稿** 在 PDF 副本旁生成可离线浏览的 HTML，支持拖动分隔线和高亮差异。文件包含页面预览，请勿随意外发。
-- **外观** 随 Windows 应用模式自动切换浅色与深色。检查更新页继续保留 [GitHub 项目](https://github.com/popowk/PDFVectorTrim) 和 [官方网站](https://tmd.pet/)。
+- 压缩包内只有一个 PDFVectorTrim.exe。请先解压到可写的本地文件夹，再双击启动。
+- 1.0.3 及更早版本只识别单独发布的 EXE。首次升级请关闭旧程序，下载并解压 ZIP，确认新程序可用后再换掉旧程序。
+- 从 1.0.4 开始，点击「检查更新 → 更新并重启」，程序会下载并校验 ZIP，自动解压，检查程序版本并执行启动自检。备份旧程序后再替换、重启。整个过程不会改动图稿。
+- 去掉窗口底部状态栏，保留格式选择和论文插图选项。系统明暗主题、默认用 Illustrator 打开、独立导出 SVG 和 PPTX 均保持不变。
 
-SVG 和 PPTX 的文本间距可能因字体而变化。图片描摹为近似形状，不做 OCR 或数据反推。遇到无法安全转换的蒙版或渐变，请使用默认的 PDF 副本模式。超多图形的 PPTX 仍可能卡顿。
-
-首次使用请下载 PDFVectorTrim.exe 放进可写目录。程序未进行 Windows 代码签名，发布页同时提供 SHA256SUMS.txt。
+程序未进行 Windows 代码签名。ZIP 和程序的 SHA-256 可在同一发布页的 SHA256SUMS.txt 中核对。压缩包不能保证消除 Windows 安全提示。
