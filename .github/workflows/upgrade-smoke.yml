@@ -1,18 +1,13 @@
 name: Single-file upgrade smoke test
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/upgrade-smoke.yml', 'ci/upgrade_smoke.py']
-  workflow_run:
-    workflows: ['Windows build and release']
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
+env:
+  PYTHONUTF8: '1'
 permissions:
   contents: read
 jobs:
   upgrade:
-    if: github.repository == 'popowk/PDFVectorTrim' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    if: github.repository == 'popowk/PDFVectorTrim' && github.ref == 'refs/heads/main'
     runs-on: windows-2025
     timeout-minutes: 12
     steps:

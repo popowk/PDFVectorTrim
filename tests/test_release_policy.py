@@ -1,0 +1,28 @@
+from pathlib import Path
+import unittest,sys
+from unittest.mock import patch
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'ci'))
+import latest,merge
+
+class ReleasePolicy(unittest.TestCase):
+    def test_numeric_latest_and_drafts(self):
+        items=[dict(tag_name=t,draft=False) for t in ['v1.0.9','v1.0.10','v0.9.1','reference']]
+        items.append(dict(tag_name='v1.1.0',draft=True))
+        self.assertEqual(latest.plan('v1.0.10',items),['v1.0.9','v0.9.1'])
+    def test_no_cleanup_if_latest_is_stale(self):
+        with self.assertRaises(ValueError):
+            latest.plan('v1.0.0',[dict(tag_name='v1.0.1',draft=False)])
+    def test_preserve_branch_if_new_commits_arrive(self):
+        old='a'*40;new='b'*40
+        with patch.dict(merge.os.environ,{'GITHUB_REPOSITORY':'popowk/PDFVectorTrim','TESTED_HEAD':old,
+                       'TESTED_BASE':'c'*40,'BRANCH':'test/next'}),patch.object(merge,'git',return_value=new),patch.object(merge,'api') as api:
+            merge.main()
+            api.assert_not_called()
+    def test_draft_stays_open(self):
+        head='a'*40;base='b'*40
+        with patch.dict(merge.os.environ,{'GITHUB_REPOSITORY':'popowk/PDFVectorTrim','TESTED_HEAD':head,
+                       'TESTED_BASE':base,'BRANCH':'test/draft'}),patch.object(merge,'git',side_effect=['',head,base]),patch.object(merge,'api',return_value=[{'draft':True}]) as api:
+            merge.main()
+            self.assertEqual(api.call_count,1)
+            self.assertEqual(api.call_args.args[0],'pulls')
+if __name__=='__main__':unittest.main()
