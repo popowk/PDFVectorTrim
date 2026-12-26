@@ -1,0 +1,269 @@
+"""Manual check. A user-requested installation replaces only the calling EXE.
+The only trust source is the public repository on GitHub over verified HTTPS.
+"""
+from __future__ import annotations
+from dataclasses import dataclass
+from pathlib import Path
+import ctypes
+from ctypes import wintypes
+import hashlib
+import json
+import os
+import re
+import ssl
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+ROOT=Path(__file__).resolve().parent
+CURRENT=((ROOT/'VERSION') if (ROOT/'VERSION').is_file() else ROOT.parent/'VERSION').read_text(encoding='ascii').strip()
+REPO='popowk/PDFVectorTrim'
+API=f'https://api.github.com/repos/{REPO}/releases/latest'
+EXE='PDFVectorTrim.exe'
+MAX_SIZE=128*1024*1024
+CDN={'release-assets.githubusercontent.com','objects.githubusercontent.com','github-releases.githubusercontent.com'}
+
+class UpdateError(Exception):
+    pass
+
+def require(ok,why='更新信息不完整，已停止。'):
+    if not ok:raise UpdateError(why)
+
+def number(text):
+    require(isinstance(text,str) and re.fullmatch(r'(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}',text),'只接受正式版本号。')
+    t=tuple(map(int,text.split('.')))
+    require(max(t)<=65535)
+    return t
+
+@dataclass(frozen=True)
+class Release:
+    version:str
+    url:str
+    size:int
+    sha:str
+
+def parse(doc,local=CURRENT):
+    require(isinstance(doc,dict) and doc.get('draft') is False and doc.get('prerelease') is False)
+    tag=doc.get('tag_name')
+    require(isinstance(tag,str) and tag.startswith('v'))
+    v=tag[1:]
+    if number(v)<=number(local):return None
+    assets=doc.get('assets')
+    require(isinstance(assets,list))
+    matches=[a for a in assets if isinstance(a,dict) and a.get('name')==EXE]
+    require(len(matches)==1 and matches[0].get('state')=='uploaded','正式版缺少唯一的 Windows 安装文件。')
+    asset=matches[0]
+    url=f'https://github.com/{REPO}/releases/download/{tag}/{EXE}'
+    require(asset.get('browser_download_url')==url,'下载地址与指定仓库不符。')
+    sha=asset.get('digest');size=asset.get('size')
+    require(isinstance(sha,str) and re.fullmatch(r'sha256:[0-9a-f]{64}',sha),'GitHub 未提供有效的 SHA-256，已停止更新。')
+    require(type(size) is int and 65536<=size<=MAX_SIZE,'更新文件大小异常。')
+    return Release(v,url,size,sha[7:])
+
+class SafeRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        u=urllib.parse.urlsplit(newurl)
+        require(req.full_url!=API and u.scheme=='https' and u.netloc in CDN,'已拒绝未知的下载跳转。')
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
+
+def request(url):
+    headers={'User-Agent':'PDFVectorTrim/'+CURRENT,'Accept':'application/vnd.github+json' if url==API else 'application/octet-stream'}
+    ctx=ssl.create_default_context()
+    ctx.minimum_version=ssl.TLSVersion.TLSv1_2
+    client=urllib.request.build_opener(SafeRedirect(),urllib.request.HTTPSHandler(context=ctx))
+    return client.open(urllib.request.Request(url,headers=headers),timeout=18)
+
+def latest(fetch=request):
+    try:
+        with fetch(API) as r:
+            raw=r.read(1048577)
+            require(len(raw)<=1048576)
+            return parse(json.loads(raw))
+    except urllib.error.HTTPError as e:
+        if e.code==404:raise UpdateError('暂时没有可读取的正式版本。') from e
+        if e.code in (403,429):raise UpdateError('GitHub 暂时限制访问，请稍后再试。') from e
+        raise
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+def inspect_pe(buf,version):
+    """Read only the version resource of the expected x64 GUI binary, without loading code."""
+    why='文件类型、程序名称或版本与发布信息不匹配。'
+    require(65536<=len(buf)<=MAX_SIZE and buf[:2]==b'MZ',why)
+    def read(fmt,p):
+        require(p>=0 and p+struct.calcsize('<'+fmt)<=len(buf),why)
+        return struct.unpack_from('<'+fmt,buf,p)
+    pe,=read('I',60)
+    require(buf[pe:pe+4]==b'PE\0\0',why)
+    machine,count,_,_,_,size,_=read('HHIIIHH',pe+4)
+    require(machine==0x8664 and 0<count<=64 and read('H',pe+24)[0]==0x20b and read('H',pe+92)[0]==2,why)
+    sections=[read('8sIIII',pe+24+size+i*40) for i in range(count)]
+    match=[s for s in sections if s[0].rstrip(b'\0')==b'.rsrc']
+    require(len(match)==1,why)
+    _,_,rva,length,base=match[0]
+    require(0<base<base+length<=len(buf),why)
+    def table(offset):
+        n=sum(read('HH',base+offset+12))
+        require(0<n<256 and offset+16+n*8<=length,why)
+        return dict(read('II',base+offset+16+i*8) for i in range(n))
+    node=0
+    for k in (16,1):
+        ptr=table(node).get(k,0)
+        require(ptr&0x80000000,why)
+        node=ptr&0x7fffffff
+    leaf=next(iter(table(node).values()))
+    off,n=read('II',base+leaf)
+    require(0<n<65536 and rva<=off and off-rva+n<=length,why)
+    info=buf[base+off-rva:base+off-rva+n]
+    a,b,c=number(version)
+    require(struct.pack('<6I',0xFEEF04BD,65536,(a<<16)|b,c<<16,(a<<16)|b,c<<16) in info,why)
+    for key,value in [('OriginalFilename',EXE),('ProductName','PDFVectorTrim'),('ProductVersion',version)]:
+        field=(key+'\0').encode('utf-16-le')
+        ix=info.find(field);require(ix>=0,why)
+        start=(ix+len(field)+3)&~3
+        require(info.startswith((value+'\0').encode('utf-16-le'),start),why)
+
+def progress(key,msg):
+    sys.stdout.buffer.write((key+'\t'+str(msg).replace('\n',' ')+'\n').encode('utf-8'))
+    sys.stdout.buffer.flush()
+
+def download(release,target,fetch=request,report=progress):
+    require(number(release.version)>number(CURRENT))
+    require(release.url==f'https://github.com/{REPO}/releases/download/v{release.version}/{EXE}')
+    require(65536<=release.size<=MAX_SIZE)
+    deadline=time.monotonic()+240
+    out=tempfile.NamedTemporaryFile(dir=target.parent,prefix='.PDFVectorTrim-',suffix='.exe',delete=False)
+    tmp=Path(out.name)
+    try:
+        with out,fetch(release.url) as src:
+            total=0;last=-1
+            while True:
+                block=src.read(256*1024)
+                if not block:break
+                total+=len(block)
+                require(total<=release.size and time.monotonic()<=deadline,'下载超时或文件过大。')
+                out.write(block)
+                pct=100*total//release.size
+                if pct!=last:report('t',f'正在下载更新  {pct}%');last=pct
+            require(total==release.size,'更新文件下载不完整。')
+            out.flush();os.fsync(out.fileno())
+        data=tmp.read_bytes()
+        require(sha(data)==release.sha,'SHA-256 不一致，已取消更新。')
+        inspect_pe(data,release.version)
+        return tmp
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+def parent():
+    """No caller-provided target path. Keep the real parent handle throughout the handoff."""
+    require(os.name=='nt')
+    k=ctypes.WinDLL('kernel32',use_last_error=True)
+    k.OpenProcess.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.DWORD];k.OpenProcess.restype=wintypes.HANDLE
+    k.QueryFullProcessImageNameW.argtypes=[wintypes.HANDLE,wintypes.DWORD,wintypes.LPWSTR,ctypes.POINTER(wintypes.DWORD)]
+    k.WaitForSingleObject.argtypes=[wintypes.HANDLE,wintypes.DWORD];k.WaitForSingleObject.restype=wintypes.DWORD
+    k.CloseHandle.argtypes=[wintypes.HANDLE]
+    h=k.OpenProcess(0x100000|0x1000,False,os.getppid())
+    require(h,'无法确认当前程序。')
+    path=ctypes.create_unicode_buffer(32768);length=wintypes.DWORD(len(path))
+    require(k.QueryFullProcessImageNameW(h,0,path,ctypes.byref(length)))
+    target=Path(path.value)
+    require(target.is_absolute() and not str(target).startswith('\\\\') and target.suffix.lower()=='.exe'
+            and not target.is_symlink() and target.resolve()==target and target.stat().st_size<=MAX_SIZE,'请把程序放在可写的本地文件夹再更新。')
+    inspect_pe(target.read_bytes(),CURRENT)
+    def wait():
+        try:return k.WaitForSingleObject(h,20000)==0
+        finally:k.CloseHandle(h)
+    return target,wait
+
+def self_test(path):
+    try:
+        result=subprocess.run([str(path),'--self-test'],cwd=path.parent,timeout=60,check=False,
+            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        require(result.returncode==0,'新版启动自检失败，已停止更新。')
+    except (OSError,subprocess.TimeoutExpired) as e:
+        raise UpdateError('无法完成新版启动自检。') from e
+
+def restart(target):
+    p=subprocess.Popen([str(target)],cwd=target.parent,stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,close_fds=True)
+    try:p.wait(timeout=1.5)
+    except subprocess.TimeoutExpired:return
+    raise UpdateError('应用提前退出。')
+
+def replace_retry(src,dst):
+    for i in range(25):
+        try:
+            os.replace(src,dst)
+            return
+        except PermissionError:
+            if i==24:raise
+            time.sleep(.2)
+
+def backup_original(target,old):
+    with tempfile.NamedTemporaryFile(dir=target.parent,prefix=target.stem+'-v'+CURRENT+'-',suffix='.bak',delete=False) as f:
+        backup=Path(f.name)
+        f.write(old);f.flush();os.fsync(f.fileno())
+    require(sha(backup.read_bytes())==sha(old),'未能校验备份。')
+    return backup
+
+def swap(target,staged,backup,prior,next_sha,test=self_test,launch=restart):
+    """All paths in one directory. On failure restore only our own replacement."""
+    require(target.parent==staged.parent==backup.parent and len({target,staged,backup})==3)
+    require(not any(p.is_symlink() for p in (target,staged,backup)))
+    require(sha(target.read_bytes())==prior==sha(backup.read_bytes()),'原程序已变化，未执行替换。')
+    require(sha(staged.read_bytes())==next_sha,'下载后文件有变化，未执行替换。')
+    try:
+        replace_retry(staged,target)
+        require(sha(target.read_bytes())==next_sha,'替换文件校验失败。')
+        test(target)
+        launch(target)
+    except Exception as e:
+        if target.exists() and sha(target.read_bytes())==next_sha and sha(backup.read_bytes())==prior:
+            replace_retry(backup,target)
+        if target.exists() and sha(target.read_bytes())==prior:
+            launch(target)
+            raise UpdateError('更新失败，已保留并重新打开原版本。') from e
+        raise UpdateError('程序状态发生变化，请检查同目录下的 .bak 备份。') from e
+
+def install(release):
+    target,wait=parent()
+    old=target.read_bytes();inspect_pe(old,CURRENT)
+    staged=download(release,target)
+    handed=False;backup=None
+    try:
+        progress('t','正在检查新版能否正常启动')
+        self_test(staged)
+        backup=backup_original(target,old)
+        progress('z','正在替换并重启')
+        handed=True
+        require(wait(),'旧版仍在运行，未替换文件。')
+        swap(target,staged,backup,sha(old),release.sha)
+    except Exception:
+        if not handed:raise
+        ctypes.WinDLL('user32').MessageBoxW(None,'未能完成更新。请检查原程序或同目录下的 .bak 备份。','PDFVectorTrim',0x30)
+    finally:
+        staged.unlink(missing_ok=True)
+
+def main(args):
+    try:
+        require(args==['--check'] or (len(args)==4 and args[0]=='--apply'))
+        result=latest()
+        if args==['--check']:
+            if result:progress('u',f'{result.version} {result.sha} {result.size}')
+            else:progress('d','当前已是最新正式版')
+        else:
+            require(result and args[1:]==[result.version,result.sha,str(result.size)],'发布内容已变化，请重新检查更新。')
+            install(result)
+    except UpdateError as e:progress('e',e)
+    except PermissionError:progress('e','目录不可写或文件被占用，请关闭其他实例再试。')
+    except (urllib.error.URLError,TimeoutError,ConnectionError):progress('e','无法连接 GitHub，请检查网络后重试。')
+    except Exception:progress('e','未能校验或安装此版本，原程序未替换。')
+
+if __name__=='__main__':main(sys.argv[1:])
