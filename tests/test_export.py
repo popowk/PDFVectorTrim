@@ -159,28 +159,28 @@ class ExportTests(unittest.TestCase):
         if not chrome.is_file():self.skipTest('no Chrome on this runner')
         src=paper(self.src);r=engine.process(src,parallel=False)
         report=review.report(src,r.output,*r.fingerprint.split())
-        s=report.read_text(encoding='utf8')
-        script="""<script>
-        window.addEventListener("load",async()=>{
-            document.getElementById("next").click()
-            const slider=document.getElementById("sweep")
-            slider.value=750;slider.dispatchEvent(new Event("input"))
-            document.getElementById("diff").click()
-            await Promise.all([...document.images].map(im=>im.decode()))
-            setTimeout(()=>{
-                if(document.getElementById("bar").style.left==="75%" &&
-                   document.getElementById("canvas").width>0 &&
-                   !document.getElementById("canvas").hidden &&
-                   document.getElementById("page").value==="1")document.title="VT_REPORT_OK"
-            },200)
-        })
-        </script>"""
-        report.write_text(s.replace('</html>',script+'</html>'),encoding='utf8')
-        res=subprocess.run([str(chrome),'--headless','--disable-gpu','--no-first-run','--no-default-browser-check',
-                            '--disable-background-networking','--disable-extensions','--disable-sync',
-                            '--user-data-dir='+str(self.dir/'test-chrome'),'--dump-dom',
-                            '--virtual-time-budget=3500',report.as_uri()],capture_output=True,timeout=50)
-        self.assertIn(b'<title>VT_REPORT_OK</title>',res.stdout[:1300],res.stderr[-300:])
+        from playwright.sync_api import sync_playwright,expect
+        with sync_playwright() as driver:
+            browser=driver.chromium.launch(executable_path=str(chrome),headless=True)
+            try:
+                tab=browser.new_page()
+                errors=[]
+                tab.on('pageerror',lambda err:errors.append(str(err)))
+                tab.goto(report.as_uri())
+                tab.locator('#next').click()
+                expect(tab.locator('#page')).to_have_value('1')
+                tab.locator('#sweep').fill('750')
+                self.assertEqual(tab.locator('#bar').evaluate('(el)=>el.style.left'),'75%')
+                tab.locator('#diff').click()
+                expect(tab.locator('#canvas')).to_be_visible(timeout=15000)
+                self.assertTrue(tab.locator('#canvas').evaluate('(el)=>el.width>0 && el.getContext("2d").getImageData(0,0,1,1).data[3]===255'))
+                tab.locator('#zoom').click()
+                tab.locator('#diff').click()
+                expect(tab.locator('#canvas')).to_be_hidden()
+                tab.locator('#prev').click()
+                expect(tab.locator('#page')).to_have_value('0')
+                self.assertEqual(errors,[])
+            finally:browser.close()
 
     def test_clipping(self):
         p=artwork.Item('path',(-5,10,40,10),path=(('M',-5,10),('L',40,10)),stroke=artwork.BLACK,width=1)

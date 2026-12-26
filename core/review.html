@@ -40,7 +40,7 @@ img,canvas,#sweep{position:absolute;inset:0;width:100%;height:100%;margin:0}
 const $=id=>document.getElementById(id), data=JSON.parse($('payload').textContent), pages=data.pages
 const size=v=>v>=1048576?(v/1048576).toFixed(2)+' MB':Math.ceil(v/1024)+' KB'
 const pic=b=>'data:image/png;base64,'+b
-let index=0, delta=false, full=false, token=0
+let index=0, delta=false, full=false, token=0, loaded=-1
 $('title').textContent=data.name
 $('desc').textContent=size(data.before)+'  →  '+size(data.after)+'　·　'+data.target
 pages.forEach((v,k)=>$('page').add(new Option('第 '+(k+1)+' / '+pages.length+' 页'+(v.fig?'　图注候选':''),k)))
@@ -74,10 +74,16 @@ async function show(){
  $('info').textContent=delta?(p.copy?'粉色标记差异　·　通道平均绝对误差 '+p.mae+' / 255':'此分辨率下的像素完全一致'):'左侧原稿，右侧副本　·　拖动分隔线对比'
  $('diff').setAttribute('aria-pressed',String(delta))
  $('diff').textContent=delta?'滑动对比':'差异高亮'
- $('before').src=pic(p.orig);$('after').src=pic(p.copy||p.orig)
+ if(loaded!==index){$('before').src=pic(p.orig);$('after').src=pic(p.copy||p.orig);loaded=index}
  $('bar').hidden=$('sweep').hidden=delta;$('canvas').hidden=true
  fit();slide()
- if(delta){await Promise.all([$('before').decode(),$('after').decode()]).catch(()=>{});if(ticket===token){paint();$('canvas').hidden=false}}
+ if(delta){
+  try{
+   const images=[$('before'),$('after')]
+   if(!images.every(el=>el.complete&&el.naturalWidth))await Promise.all(images.map(el=>el.decode()))
+   if(ticket===token){paint();$('canvas').hidden=false}
+  }catch{if(ticket===token)$('info').textContent='图像无法解码，请重新生成对比页。'}
+ }
 }
 $('sweep').oninput=slide;$('zoom').onclick=()=>{full=!full;fit()}
 $('prev').onclick=()=>{if(index){--index;show()}}
