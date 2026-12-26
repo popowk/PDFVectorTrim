@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>图稿对比 · PDFVectorTrim</title>
+<style>
+:root{color-scheme:light dark;--back:#f5f6fa;--panel:#fff;--line:#dcdee8;--ink:#232432;--muted:#656779;--brand:#6355d7;--soft:#efedff;--grid:#d9dce9}
+@media(prefers-color-scheme:dark){:root{--back:#141519;--panel:#1d1e23;--line:#353640;--ink:#f1f2f6;--muted:#acaebb;--brand:#aea5ff;--soft:#343052;--grid:#30313c}}
+*{box-sizing:border-box}body{margin:0;background:var(--back);color:var(--ink);font:14px/1.5 -apple-system,"Segoe UI","Microsoft YaHei UI",sans-serif}
+header,nav,footer,.group{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,nav,footer{justify-content:space-between}
+header{padding:17px 3vw;border-bottom:1px solid var(--line);background:var(--panel)}b{font-size:17px;letter-spacing:-.4px}
+small,footer{color:var(--muted);font-size:13px}main{max-width:1500px;margin:auto;padding:22px 3vw}
+h1{font-size:21px;letter-spacing:-.4px;line-height:1.3;margin:0 0 6px;overflow-wrap:anywhere}
+button,select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:7px;height:34px;padding:0 12px;cursor:pointer}
+button:disabled{opacity:.35;cursor:default}button:hover:not(:disabled),button[aria-pressed=true]{color:var(--brand);background:var(--soft);border-color:var(--brand)}
+#stage{margin:18px 0 14px;display:grid;align-items:center;justify-items:center;min-height:360px;height:calc(100vh - 240px);overflow:auto;border:1px solid var(--line);border-radius:11px;background:radial-gradient(var(--grid) 1px,transparent 1px) center / 14px 14px}
+#sheet{position:relative;line-height:0;box-shadow:0 4px 16px #0606121a;background:white}
+img,canvas,#sweep{position:absolute;inset:0;width:100%;height:100%;margin:0}
+#sweep{opacity:0;cursor:ew-resize;touch-action:none}
+#bar{position:absolute;top:0;bottom:0;width:2px;background:#7562f1;pointer-events:none}
+#bar:after{content:"↔";position:absolute;background:#6755de;color:white;text-align:center;font:18px/32px sans-serif;border-radius:20px;top:50%;left:-15px;width:32px;height:32px;box-shadow:0 1px 4px #3336}
+#sheet:focus-within{outline:2px solid var(--brand)}.pill{padding:4px 10px;background:var(--soft);color:var(--brand);border-radius:6px;font-size:12px}
+@media(max-width:820px){main{padding-top:14px}#stage{height:55vh}header{padding:10px 3vw}.group{gap:6px}button,select{padding:0 8px}}
+</style>
+<header>
+ <div class="group"><svg width="29" height="29" viewBox="0 0 30 30" fill="none" stroke="#9083f8" stroke-width="2.3"><path d="M3 9C12 9 7 23 15 23S19 7 27 7"/><path d="M1 7h4v4H1zM13 21h4v4h-4zM25 5h4v4h-4z"/></svg><b>PDFVectorTrim</b><small>／　图稿对比</small></div>
+ <small>本地预览　·　仅对比页面渲染</small>
+</header>
+<main>
+ <nav><div><h1 id="title"></h1><small id="desc"></small></div>
+ <div class="group"><button id="prev" aria-label="上一页">‹</button><select id="page" aria-label="选择页面"></select><button id="next" aria-label="下一页">›</button>
+ <button id="diff" aria-pressed="false">差异高亮</button><button id="zoom">原始像素</button></div></nav>
+ <div id="stage"><div id="sheet"><img id="after" alt="副本"><img id="before" alt="原稿"><canvas id="canvas" hidden></canvas><span id="bar"></span><input id="sweep" type="range" min="0" max="1000" value="500" aria-label="左右滑动对比"></div></div>
+ <footer><div class="group"><span id="mode" class="pill"></span><span id="info"></span></div><span id="count"></span></footer>
+</main>
+<script type="application/json" id="payload">@@DATA@@</script>
+<script>
+'use strict'
+const $=id=>document.getElementById(id), data=JSON.parse($('payload').textContent), pages=data.pages
+const size=v=>v>=1048576?(v/1048576).toFixed(2)+' MB':Math.ceil(v/1024)+' KB'
+const pic=b=>'data:image/png;base64,'+b
+let index=0, delta=false, full=false, token=0
+$('title').textContent=data.name
+$('desc').textContent=size(data.before)+'  →  '+size(data.after)+'　·　'+data.target
+pages.forEach((v,k)=>$('page').add(new Option('第 '+(k+1)+' / '+pages.length+' 页'+(v.fig?'　图注候选':''),k)))
+function fit(){
+ const p=pages[index],s=full?1:Math.min(($('stage').clientWidth-48)/p.w,($('stage').clientHeight-40)/p.h)
+ Object.assign($('sheet').style,{width:p.w*s+'px',height:p.h*s+'px'})
+ $('zoom').textContent=full?'适合窗口':'原始像素'
+}
+function slide(){
+ const value=$('sweep').value/10
+ $('before').style.clipPath='inset(0 '+(100-value)+'% 0 0)'
+ $('bar').style.left=value+'%'
+}
+function paint(){
+ const p=pages[index],canvas=$('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true})
+ canvas.width=p.w;canvas.height=p.h
+ const pixels=img=>{ctx.drawImage($(img),0,0);return ctx.getImageData(0,0,p.w,p.h)}
+ const orig=pixels('before'), a=orig.data,b=pixels('after').data
+ for(let i=0;i<a.length;i+=4){
+  const d=Math.max(Math.abs(a[i]-b[i]),Math.abs(a[i+1]-b[i+1]),Math.abs(a[i+2]-b[i+2]))
+  const tint=186+(a[i]+a[i+1]+a[i+2])*.09
+  a[i]=d?240:tint;a[i+1]=d?Math.max(5,105-5*d):tint;a[i+2]=d?119:tint
+ }
+ ctx.putImageData(orig,0,0)
+}
+async function show(){
+ const p=pages[index],ticket=++token
+ $('prev').disabled=index===0;$('next').disabled=index===pages.length-1;$('page').value=index
+ $('count').textContent='顶层对象　'+p.a.toLocaleString()+' → '+p.b.toLocaleString()+'　·　'+p.w+' × '+p.h+' px'
+ $('mode').textContent=p.kind
+ $('info').textContent=delta?(p.copy?'粉色标记差异　·　通道平均绝对误差 '+p.mae+' / 255':'此分辨率下的像素完全一致'):'左侧原稿，右侧副本　·　拖动分隔线对比'
+ $('diff').setAttribute('aria-pressed',String(delta))
+ $('diff').textContent=delta?'滑动对比':'差异高亮'
+ $('before').src=pic(p.orig);$('after').src=pic(p.copy||p.orig)
+ $('bar').hidden=$('sweep').hidden=delta;$('canvas').hidden=true
+ fit();slide()
+ if(delta){await Promise.all([$('before').decode(),$('after').decode()]).catch(()=>{});if(ticket===token){paint();$('canvas').hidden=false}}
+}
+$('sweep').oninput=slide;$('zoom').onclick=()=>{full=!full;fit()}
+$('prev').onclick=()=>{if(index){--index;show()}}
+$('next').onclick=()=>{if(index+1<pages.length){++index;show()}}
+$('page').onchange=e=>{index=+e.target.value;show()}
+$('diff').onclick=()=>{delta=!delta;show()}
+window.onresize=fit;show()
+</script></html>

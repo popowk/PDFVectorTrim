@@ -92,7 +92,7 @@ def choice():
     d.hwndOwner=int(os.environ.get('VT_WINDOW') or '0')
     d.lpstrFile=c.cast(buf,w.LPWSTR);d.nMaxFile=len(buf);d.nFilterIndex=1
     d.lpstrFilter='Adobe Illustrator 31.x\0Illustrator.exe\0\0'
-    d.lpstrTitle='请选择 Illustrator 31 的 Illustrator.exe，取消可保留 PDF 副本'
+    d.lpstrTitle='请选择 Illustrator 31 的 Illustrator.exe，取消可保留导出文件'
     d.lpstrInitialDir=str(Path(os.environ['ProgramFiles'])/'Adobe')
     d.Flags=0x80000|0x1000|0x800|8
     if c.WinDLL('comdlg32').GetOpenFileNameW(c.byref(d)):return buf.value
@@ -119,11 +119,15 @@ def detect():
     if loc and Path(loc).name.lower()=='illustrator.exe' and version(loc)[:1]==(31,):return Path(loc)
     return None
 
-def launch(exe,target,source,invoke=subprocess.Popen):
+def launch(exe,target,source,invoke=subprocess.Popen,extras=()):
     # Path arguments only. Never feed a command string to a shell.
     if not exe or exe.name.lower()!='illustrator.exe' or not exe.is_absolute():raise ValueError('找不到 Illustrator 31.x')
-    if not target.is_file() or target.suffix.lower()!='.pdf' or target.samefile(source):raise ValueError('需要单独的 PDF 副本')
-    proc=invoke([str(exe),str(target.resolve())],shell=False,close_fds=True,cwd=str(exe.parent),
+    if not target.is_file() or target.suffix.lower() not in ('.pdf','.svg') or target.samefile(source):raise ValueError('需要单独的 PDF 或 SVG 副本')
+    if any(not f.is_file() or f.suffix.lower()!='.svg' or f.samefile(source) for f in extras):
+        raise ValueError('需要独立的 SVG 文件。')
+    args=[str(exe),str(target.resolve()),*(str(f.resolve()) for f in extras)]
+    if len(subprocess.list2cmdline(args))>31200:raise ValueError('图稿文件较多，请从文件夹打开。')
+    proc=invoke(args,shell=False,close_fds=True,cwd=str(exe.parent),
                 stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     try:
         rc=proc.wait(timeout=0.65)

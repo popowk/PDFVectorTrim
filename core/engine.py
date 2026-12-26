@@ -9,6 +9,8 @@ import pypdfium2 as pdf
 import pypdfium2.raw as raw
 from markers import Keep, collapse
 from diagnostics import Signals
+from resources import ResourcePass
+from probe import classify,scan
 
 logging.getLogger('pypdf').setLevel(logging.ERROR)
 ROOT=Path(__file__).resolve().parent
@@ -31,6 +33,9 @@ class Result:
     mean:float
     detail:str
     hint:str
+    kind:str
+    fingerprint:str
+    resources:tuple
 
 def sha(data):return hashlib.sha256(data).hexdigest()
 def clean(v):
@@ -59,7 +64,7 @@ def inspect(reader):
         if min(float(pg.mediabox.width),float(pg.mediabox.height))<=0:raise Invalid('PDF 页面尺寸异常。')
     return pages,preserve
 
-def proof(data):
+def proof(data,analyze=False):
     """Only call PDFium from one thread in each process."""
     meta=[];pixels=bytearray()
     with pdf.PdfDocument(data) as doc:
@@ -82,7 +87,8 @@ def proof(data):
                 try:
                     buf=bytes(bmp.buffer);stride=bmp.stride;width=bmp.width*3
                     if width!=stride:buf=b''.join(buf[n*stride:n*stride+width] for n in range(bmp.height))
-                    meta.append([round(w,4),round(h,4),page.get_rotation(),th,bmp.width,bmp.height,len(buf),raw.FPDFPage_CountObjects(page)])
+                    info=scan(page,text) if analyze else None
+                    meta.append([round(w,4),round(h,4),page.get_rotation(),th,bmp.width,bmp.height,info,len(buf),raw.FPDFPage_CountObjects(page)])
                     pixels.extend(buf)
                 finally:bmp.close()
             finally:page.close()
@@ -91,7 +97,7 @@ def proof(data):
 def proof_worker():
     data=sys.stdin.buffer.read(MAXFILE+1)
     if len(data)>MAXFILE:raise Invalid('输入过大。')
-    m,b=proof(data)
+    m,b=proof(data,True)
     sys.stdout.buffer.write(json.dumps(m,separators=(',',':')).encode('ascii')+b'\n'+zlib.compress(b,1))
 
 def external_proof(data):
@@ -106,7 +112,7 @@ def compare(proof1,proof2,deltas):
     if len(a)!=len(b) or len(a)!=len(deltas) or len(ai)!=len(bi):raise Mismatch('页数或画面大小有变化')
     start=0;peak=0.
     for x,y,delta in zip(a,b,deltas):
-        if x[:-1]!=y[:-1] or x[-1]-y[-1]!=delta:raise Mismatch('文字、画板或对象计数有变化')
+        if x[:6]!=y[:6] or x[-2]!=y[-2] or x[-1]-y[-1]!=delta:raise Mismatch('文字、画板或对象计数有变化')
         n=x[-2];u=ai[start:start+n];v=bi[start:start+n];start+=n
         if u==v:continue
         if not delta:raise Mismatch('页面渲染有变化')
@@ -135,7 +141,7 @@ def generic_ok(pg):
         if len(resources)>3000:return False
     return True
 
-def rebuild(reader,pages,data,progress,signals):
+def rebuild(reader,pages,data,progress,signals,resources):
     layout=[];npoints=0;budget=0
     for idx,pg in enumerate(pages):
         progress(16+int(38*idx/len(pages)),f'分析第 {idx+1} 页的路径和资源')
@@ -149,7 +155,9 @@ def rebuild(reader,pages,data,progress,signals):
                 body,hits,nodes=collapse(reader,pg,data,old)
             except (Keep,ValueError,KeyError,OverflowError,AttributeError,TypeError,zlib.error):
                 if not generic_ok(pg):raise Keep('本页包含大量无法安全合并的对象，保留原结构。')
-        if not hits:signals.page(old)
+        if not hits:
+            signals.page(old)
+            if '/Resources' in pg and '/XObject' in pg['/Resources']:resources.apply(pg,reader,old)
         if hits:
             res=DictionaryObject(dict(pg['/Resources']))
             del res['/XObject'];pg[N('/Resources')]=res
@@ -212,7 +220,7 @@ def publish(src,data,content,mode):
         raise Invalid('同名副本过多，未覆盖任何文件。')
     finally:temp.unlink(missing_ok=True)
 
-def process(path,progress=lambda n,msg:None,parallel=True):
+def process(path,progress=lambda n,msg:None,parallel=True,*,prepare=False):
     given=Path(path).expanduser()
     if given.suffix.lower()!='.pdf' or not given.is_file():raise Invalid('请拖入本机的 PDF 文件。')
     src=given.resolve(strict=True)
@@ -223,17 +231,17 @@ def process(path,progress=lambda n,msg:None,parallel=True):
     r=PdfReader(io.BytesIO(data))
     pages,keep=inspect(r)
     detail='';mode='copy';content=data;hits=nodes=0;mean=0.
-    future=None;signals=Signals();before=None
+    future=None;signals=Signals();resources=ResourcePass();before=None
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
         if parallel:future=executor.submit(external_proof,data)
         try:
             if keep:raise Keep('文档带有图层、私有数据或特殊页面设置，已保留原结构。')
-            candidate,deltas,npoints=rebuild(r,pages,data,progress,signals)
+            candidate,deltas,npoints=rebuild(r,pages,data,progress,signals,resources)
             count=sum(deltas)
             if len(candidate)>=len(data) and not count:raise Keep('重新压缩后文件没有变小，保留原结构。')
             progress(69,'重开副本，核对文字、对象数量和画面')
             after=proof(candidate)
-            before=future.result() if future else proof(data)
+            before=future.result() if future else proof(data,True)
             mean=compare(before,after,deltas)
             content=candidate;hits=count;nodes=npoints
             mode='vector' if hits else 'compressed'
@@ -245,7 +253,13 @@ def process(path,progress=lambda n,msg:None,parallel=True):
         except (Invalid,subprocess.TimeoutExpired):raise
         except Exception as exc:
             detail='无法安全改写此结构，已取原样副本 ('+type(exc).__name__+')'
-        if before is None:before=future.result() if future else proof(data)
+        if before is None:before=future.result() if future else proof(data,True)
+    if prepare:return src,data,content
     progress(90,'校验源文件，保存到新文件名')
     out=publish(src,data,content,mode)
-    return Result(out,mode,len(data),len(content),hits,nodes,len(pages),mean,detail,signals.hint(before[0],mode))
+    kind=classify([m[6] for m in before[0]])
+    info=(resources.dropped,resources.reused) if mode!='copy' else (0,0)
+    if any(info) and not hits:
+        detail=f'清理 {info[0]} 个未使用的资源引用，复用 {info[1]} 个相同图像资源。'
+    return Result(out,mode,len(data),len(content),hits,nodes,len(pages),mean,detail,
+                  signals.hint(before[0],mode),kind,sha(data)+' '+sha(content),info)
