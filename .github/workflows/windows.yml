@@ -61,6 +61,9 @@ jobs:
     needs: windows
     runs-on: ubuntu-latest
     timeout-minutes: 38
+    outputs:
+      zip_sha: ${{ steps.inspect.outputs.zip_sha }}
+      exe_sha: ${{ steps.inspect.outputs.exe_sha }}
     permissions:
       contents: read
     steps:
@@ -72,6 +75,7 @@ jobs:
           name: windows-candidate
           path: dist
       - name: Scan ZIP, EXE and embedded files with official ClamAV databases
+        id: inspect
         env:
           BUILD_ZIP_SHA: ${{ needs.windows.outputs.zip_sha }}
           RUNTIME_SHA: ${{ needs.windows.outputs.runtime_sha }}
@@ -93,10 +97,11 @@ jobs:
           path: dist
       - name: Verify exact bytes again before publishing
         env:
-          BUILD_ZIP_SHA: ${{ needs.windows.outputs.zip_sha }}
-        run: |
-          python3 -c "import os,sys; sys.path.insert(0,'ci'); import scan_release as s; s.verify(s.ROOT/'dist',os.environ['BUILD_ZIP_SHA'])"
+          SCANNED_ZIP_SHA: ${{ needs.scan.outputs.zip_sha }}
+          SCANNED_EXE_SHA: ${{ needs.scan.outputs.exe_sha }}
+        run: python3 ci/latest.py --preflight
       - name: Publish only a new stable version
+        id: publish_release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
@@ -120,7 +125,11 @@ jobs:
           $expected = "sha256:" + (Get-FileHash dist/PDFVectorTrim-Windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
           $actual = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" --jq '.assets[] | select(.name=="PDFVectorTrim-Windows-x64.zip") | .digest'
           if ($LASTEXITCODE -or ($actual -ne $expected)) { throw "Published digest mismatch" }
+          "created=true" >> $env:GITHUB_OUTPUT
       - name: Verify the published ZIP and embedded binary before removing older releases and tags
+        if: steps.publish_release.outputs.created == 'true'
         env:
+          SCANNED_ZIP_SHA: ${{ needs.scan.outputs.zip_sha }}
+          SCANNED_EXE_SHA: ${{ needs.scan.outputs.exe_sha }}
           GH_TOKEN: ${{ github.token }}
         run: python3 ci/latest.py

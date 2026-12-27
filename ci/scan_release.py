@@ -120,8 +120,13 @@ def main():
             print(run.stdout, flush=True)
             run.check_returncode()
             check_summary(run.stdout, expected)
-    verify(dist, digest)
+    binary = verify(dist, digest)
+    if "GITHUB_OUTPUT" in os.environ:
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            print("zip_sha=" + digest, file=output)
+            print("exe_sha=" + sha(binary), file=output)
     print("Verified scanned ZIP", digest)
+    print("Verified scanned EXE", sha(binary))
 
 
 if __name__ == "__main__":

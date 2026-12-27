@@ -45,9 +45,42 @@ def verify(folder,doc,expected):
         raise ValueError('Checksum file and ZIP contents do not agree')
     return release.sha,exe_sha
 
+def check_scanned(digests):
+    expected = (os.environ.get("SCANNED_ZIP_SHA"), os.environ.get("SCANNED_EXE_SHA"))
+    if not all(re.fullmatch("[a-f0-9]{64}", val or "") for val in expected) or digests != expected:
+        raise ValueError("ZIP or EXE does not match the completed security scan")
+
+
+def preflight():
+    import scan_release
+    folder = Path("dist")
+    digest = hashlib.sha256((folder/ARCHIVE).read_bytes()).hexdigest()
+    binary = scan_release.verify(folder, digest)
+    check_scanned((digest, hashlib.sha256(binary).hexdigest()))
+
+
+def review_info(folder,doc,tag,commit):
+    if not re.fullmatch("[a-f0-9]{40}",commit) or doc.get("target_commitish") != commit:
+        raise ValueError("Release source mismatch")
+    pair = verify(folder,doc,tag)
+    check_scanned(pair)
+    with (Path(folder)/ARCHIVE).open("rb") as stream:
+        data = read_package(stream,tag[1:])
+    legacy = hashlib.md5(data,usedforsecurity=False).hexdigest()
+    return (f"PDFVectorTrim {tag} · Windows x64\n"
+            f"源码 https://github.com/popowk/PDFVectorTrim/tree/{commit}\n"
+            f"{ARCHIVE} · {(Path(folder)/ARCHIVE).stat().st_size:,} 字节\n"
+            f"ZIP SHA-256  {pair[0]}\n"
+            f"{EXE} · {len(data):,} 字节\n"
+            f"EXE SHA-256  {pair[1]}\n"
+            f"EXE MD5（仅用于比对隔离日志）  {legacy}\n")
+
+
 def main():
     if os.environ.get('GITHUB_REPOSITORY')!='popowk/PDFVectorTrim' or os.environ.get('GITHUB_REF')!='refs/heads/main':
         raise RuntimeError('Only run on the canonical main branch')
+    if sys.argv[1:]==["--preflight"]:
+        return preflight()
     api='repos/popowk/PDFVectorTrim/releases'
     expected='v'+Path('VERSION').read_text(encoding='ascii').strip()
     def latest():
@@ -58,8 +91,11 @@ def main():
     current=latest()
     with tempfile.TemporaryDirectory() as d:
         gh('release','download',expected,'--pattern',ARCHIVE,'--pattern','SHA256SUMS.txt','--dir',d)
-        digest,exe_sha=verify(d,current,expected)
-        print('Verified extracted application',exe_sha)
+        info=review_info(d,current,expected,os.environ["GITHUB_SHA"])
+        digest=os.environ["SCANNED_ZIP_SHA"]
+        print(info)
+        with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as summary:
+            print("### 文件复核信息\n\n```text\n"+info+"```",file=summary)
     pages=json.loads(gh('api',api+'?per_page=100','--paginate','--slurp'))
     old=plan(expected,[r for p in pages for r in p])
     print('Verified',expected,digest,'older releases',len(old))
