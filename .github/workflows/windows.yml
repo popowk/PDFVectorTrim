@@ -10,8 +10,22 @@ concurrency:
   group: pdfvectortrim-stable
   cancel-in-progress: false
 jobs:
-  windows:
+  plan:
     if: github.repository == 'popowk/PDFVectorTrim' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      zip_release: ${{ steps.assets.outputs.zip_release }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check declared release attachments before staging a public ZIP
+        id: assets
+        run: python3 ci/latest.py --plan
+  windows:
+    needs: plan
+    if: needs.plan.outputs.zip_release == 'true'
     runs-on: windows-2025
     timeout-minutes: 20
     permissions:
