@@ -8,25 +8,14 @@ import struct
 import subprocess
 import tempfile
 
+from release_package import ARCHIVE, CLIENT_SCRIPTS, EXE, sha, verify_package
+
 ROOT = Path(__file__).resolve().parents[1]
-from release_package import ARCHIVE, CURRENT, EXE, read_package, sha
-
-
-def verify(folder, digest):
-    package = folder / ARCHIVE
-    if sha(package.read_bytes()) != digest:
-        raise ValueError("Build and scan ZIP differ")
-    with package.open("rb") as stream:
-        binary = read_package(stream, CURRENT)
-    sums = (folder / "SHA256SUMS.txt").read_text(encoding="ascii").splitlines()
-    if sums != [digest + "  " + ARCHIVE, sha(binary) + "  " + EXE]:
-        raise ValueError("Release checksums do not match")
-    return binary
 
 
 def stage(dist, dest, digest, payload_digest, length):
     """Use fixed paths for the EXE and numeric names for the embedded files."""
-    binary = verify(dist, digest)
+    binary = verify_package(dist, digest)
     shutil.copyfile(dist / ARCHIVE, dest / ARCHIVE)
     (dest / EXE).write_bytes(binary)
     if not 8 < length <= len(binary):
@@ -45,6 +34,7 @@ def stage(dist, dest, digest, payload_digest, length):
     p = 8
     members = dest / "runtime"
     members.mkdir()
+    expected_scripts = set(CLIENT_SCRIPTS)
     for i in range(count):
         a, b = struct.unpack_from("<II", block, p)
         p += 8
@@ -54,12 +44,22 @@ def stage(dist, dest, digest, payload_digest, length):
         if name.replace("\\", "/").rsplit("/", 1)[-1].casefold() in {
                 "updates.py", "winsafety.py", "release_package.py"}:
             raise ValueError("Unexpected update or release tooling in desktop runtime")
+        if "/" not in name and name.casefold().endswith((".py", ".pyc", ".pyw")):
+            if name not in expected_scripts:
+                raise ValueError("Unexpected or duplicate desktop script")
+            expected_scripts.remove(name)
+            source = (ROOT / "core" / name).read_bytes()
+            embedded = bytes(block[p+a:p+a+b])
+            if embedded.replace(b"\r\n", b"\n") != source.replace(b"\r\n", b"\n"):
+                raise ValueError("Desktop script differs from the source being released")
         suffix = Path(name).suffix
         if not re.fullmatch(r'(?:\.[A-Za-z0-9_+-]{1,32})?', suffix):
             raise ValueError("Unexpected suffix")
         p += a
         (members / (str(i) + suffix)).write_bytes(block[p:p+b])
         p += b
+    if expected_scripts:
+        raise ValueError("Incomplete desktop scripts")
     if p != len(block):
         raise ValueError("Runtime bytes not accounted for")
     print("Prepared Windows ZIP, EXE and", count, "runtime members", flush=True)
@@ -77,7 +77,7 @@ def check_summary(log, expected):
 @contextmanager
 def definitions(image_id):
     # A named volume is seeded with the signed databases from the image.
-    # The updater has no application mount and receives no repository secrets.
+    # FreshClam has no application mount and receives no repository secrets.
     volume = subprocess.check_output(["docker", "volume", "create"], text=True).strip()
     if not re.fullmatch(r'[a-f0-9]{64}', volume):
         raise RuntimeError("Unexpected Docker volume name")
@@ -121,7 +121,7 @@ def main():
             print(run.stdout, flush=True)
             run.check_returncode()
             check_summary(run.stdout, expected)
-    binary = verify(dist, digest)
+    binary = verify_package(dist, digest)
     if "GITHUB_OUTPUT" in os.environ:
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             print("zip_sha=" + digest, file=output)

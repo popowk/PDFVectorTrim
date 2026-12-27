@@ -18,16 +18,20 @@
 #define EVT (WM_APP+1)
 #define FINISH (WM_APP+2)
 #define START (WM_APP+3)
+#define REVIEW_FINISH (WM_APP+4)
 #define BIG 32768
 
 static HWND window;
 static wchar_t core[4096],command[BIG],files[BIG];
 static int dpi=96,fileCount;
 static int px(int x){return MulDiv(x,dpi,96);}
-#define REVIEW_FINISH (WM_APP+6)
 #include "runtime.h"
 static void tell(wchar_t type,const wchar_t *s){SendMessageW(window,EVT,type,(LPARAM)s);}
-static DWORD run(const wchar_t *program,wchar_t *args,int capture){
+static DWORD runEngine(const wchar_t *args,int capture){
+ wchar_t exe[4096],scr[4096];
+ if(FAILED(StringCchPrintfW(scr,CNT(scr),L"%ls\\run.py",core))||
+    FAILED(StringCchPrintfW(exe,CNT(exe),L"%ls\\python.exe",core))||
+    FAILED(StringCchPrintfW(command,CNT(command),L"\"%ls\" -I -B -u \"%ls\" %ls",exe,scr,args)))return 2;
  SECURITY_ATTRIBUTES sa={sizeof(sa),NULL,TRUE};HANDLE rd=NULL,wr=NULL,nul=NULL;
  STARTUPINFOW si={0};si.cb=sizeof(si);PROCESS_INFORMATION pi={0};
  if(capture){
@@ -36,7 +40,7 @@ static DWORD run(const wchar_t *program,wchar_t *args,int capture){
   nul=CreateFileW(L"NUL",GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,&sa,OPEN_EXISTING,0,NULL);
   si.dwFlags=STARTF_USESTDHANDLES;si.hStdInput=nul;si.hStdOutput=wr;si.hStdError=nul;
  }
- BOOL ok=CreateProcessW(program,args,NULL,NULL,capture,CREATE_NO_WINDOW,NULL,core,&si,&pi);
+ BOOL ok=CreateProcessW(exe,command,NULL,NULL,capture,CREATE_NO_WINDOW,NULL,core,&si,&pi);
  if(wr)CloseHandle(wr);
  if(nul&&nul!=INVALID_HANDLE_VALUE)CloseHandle(nul);
  if(!ok){if(rd)CloseHandle(rd);return 1;}
@@ -56,18 +60,11 @@ static DWORD run(const wchar_t *program,wchar_t *args,int capture){
  DWORD rc=1;WaitForSingleObject(pi.hProcess,INFINITE);GetExitCodeProcess(pi.hProcess,&rc);
  CloseHandle(pi.hThread);CloseHandle(pi.hProcess);return rc;
 }
-static DWORD runEngine(const wchar_t *args,int capture){
- wchar_t exe[4096],scr[4096];
- if(FAILED(StringCchPrintfW(scr,CNT(scr),L"%ls\\run.py",core))||
-    FAILED(StringCchPrintfW(exe,CNT(exe),L"%ls\\python.exe",core))||
-    FAILED(StringCchPrintfW(command,CNT(command),L"\"%ls\" -I -B -u \"%ls\" %ls",exe,scr,args)))return 2;
- return run(exe,command,capture);
-}
-static DWORD runFiles(int quiet,int capture){
+static DWORD runFiles(int interactive){
  static wchar_t args[BIG];
  const wchar_t *kind=outputKind==2?L"--pptx ":outputKind==1?L"--svg ":L"";
- if(FAILED(StringCchPrintfW(args,CNT(args),L"%ls%ls%ls%ls",quiet?L"--no-open ":L"",kind,figuresOnly?L"--figures ":L"",files)))return 10;
- return runEngine(args,capture);
+ if(FAILED(StringCchPrintfW(args,CNT(args),L"%ls%ls%ls%ls",interactive?L"":L"--no-open ",kind,figuresOnly?L"--figures ":L"",files)))return 10;
+ return runEngine(args,interactive);
 }
 static DWORD WINAPI worker(void *unused){
  (void)unused;
@@ -78,7 +75,7 @@ static DWORD WINAPI worker(void *unused){
   wchar_t owner[64];
   StringCchPrintfW(owner,CNT(owner),L"%llu",(unsigned long long)(UINT_PTR)window);
   SetEnvironmentVariableW(L"VT_WINDOW",owner);
-  code=runFiles(0,1);
+  code=runFiles(1);
  }
  PostMessageW(window,FINISH,code,0);return 0;
 }
@@ -289,7 +286,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE prev,LPWSTR cmd,int show){
   }
   if(args)LocalFree(args);
   if(!ok||!runtime())return 9;
-  return (int)runFiles(1,0);
+  return (int)runFiles(0);
  }
  HDC scr=GetDC(NULL);dpi=GetDeviceCaps(scr,LOGPIXELSX);ReleaseDC(NULL,scr);
  if(dpi<72)dpi=96;

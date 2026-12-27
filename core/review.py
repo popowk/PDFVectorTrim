@@ -2,9 +2,7 @@
 from pathlib import Path
 import base64
 import json
-import os
 import struct
-import tempfile
 import zlib
 
 import engine
@@ -50,17 +48,9 @@ def report(original,target,source_hash,target_hash):
     template=Path(__file__).with_name('review.html').read_text(encoding='utf-8')
     if template.count('@@DATA@@')!=1:raise ValueError('无法加载预览模板。')
     content=template.replace('@@DATA@@',payload).encode('utf-8')
-    fh=tempfile.NamedTemporaryFile(dir=out.parent,prefix='.vt-report-',suffix='.part',delete=False)
+    fh=engine.temporary(out.parent)
     tmp=Path(fh.name)
     try:
-        with fh:
-            fh.write(content);fh.flush();os.fsync(fh.fileno())
-        for i in range(1,500):
-            dest=out.with_name(out.stem[:112]+'-compare'+('' if i==1 else f'-{i}')+'.html')
-            if not engine.clean(dest):continue
-            try:
-                engine.atomic_new(tmp,dest)
-                return dest
-            except (FileExistsError,IsADirectoryError):continue
-        raise ValueError('同名的对比页过多。')
+        engine.write_checked(fh,content)
+        return engine.save_unique(tmp,out.stem[:112]+'-compare','.html',source=out,limit=500)
     finally:tmp.unlink(missing_ok=True)

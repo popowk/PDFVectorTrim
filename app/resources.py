@@ -1,6 +1,6 @@
 """Build Windows resources for the native launcher, without a resource SDK."""
 from pathlib import Path
-import struct,math,io
+import struct,io
 from PIL import Image,ImageDraw
 
 def u(s):return (s+'\0').encode('utf-16-le')

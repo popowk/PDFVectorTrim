@@ -1,6 +1,6 @@
 """Collapse only matching fill + stroke forms. All PDF numbers are copied verbatim."""
 from __future__ import annotations
-import re, zlib, math, hashlib
+import re, zlib, math
 from pypdf.generic import IndirectObject
 
 class Keep(Exception):
@@ -65,7 +65,7 @@ def unclipped(box,x,y,lim,pad):
 
 class Decoder:
     def __init__(self,r,res,raw):
-        self.r=r;self.data=raw;self.res=res;self.xo=res['/XObject'];self.xref=r.xref.get(0,{})
+        self.data=raw;self.res=res;self.xo=res['/XObject'];self.xref=r.xref.get(0,{})
         self.profiles={};self.limits={};self.states=set()
     def read(self,key):
         ref=self.xo.raw_get(key)

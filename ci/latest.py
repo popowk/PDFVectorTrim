@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import sys
 
-from release_package import ARCHIVE,EXE,parse,read_package
+from release_package import ARCHIVE,CURRENT,EXE,REPO,published_asset,sha,verify_package
 
 def version(tag):
     if not isinstance(tag,str) or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+',tag):
@@ -31,18 +31,8 @@ def gh(*args):
     return subprocess.check_output(['gh',*args],text=True,encoding='utf-8').strip()
 
 def verify(folder,doc,expected):
-    release=parse(doc,local='0.0.0')
-    if not release or 'v'+release.version!=expected:raise ValueError('Unexpected package version')
-    package=Path(folder)/ARCHIVE
-    if package.stat().st_size!=release.size or hashlib.sha256(package.read_bytes()).hexdigest()!=release.sha:
-        raise ValueError('Published ZIP digest or size mismatch')
-    with package.open('rb') as stream:
-        binary=read_package(stream,release.version)
-    exe_sha=hashlib.sha256(binary).hexdigest()
-    lines=(Path(folder)/'SHA256SUMS.txt').read_text(encoding='ascii').splitlines()
-    if lines!=[release.sha+'  '+ARCHIVE,exe_sha+'  '+EXE]:
-        raise ValueError('Checksum file and ZIP contents do not agree')
-    return release.sha,exe_sha
+    size,digest=published_asset(doc,expected)
+    return digest,verify_package(folder,digest,size)
 
 def check_scanned(digests):
     expected = (os.environ.get("SCANNED_ZIP_SHA"), os.environ.get("SCANNED_EXE_SHA"))
@@ -51,23 +41,20 @@ def check_scanned(digests):
 
 
 def preflight():
-    import scan_release
     folder = Path("dist")
-    digest = hashlib.sha256((folder/ARCHIVE).read_bytes()).hexdigest()
-    binary = scan_release.verify(folder, digest)
-    check_scanned((digest, hashlib.sha256(binary).hexdigest()))
+    digest = sha((folder/ARCHIVE).read_bytes())
+    check_scanned((digest,sha(verify_package(folder,digest))))
 
 
 def review_info(folder,doc,tag,commit):
     if not re.fullmatch("[a-f0-9]{40}",commit) or doc.get("target_commitish") != commit:
         raise ValueError("Release source mismatch")
-    pair = verify(folder,doc,tag)
+    digest,data = verify(folder,doc,tag)
+    pair = digest,sha(data)
     check_scanned(pair)
-    with (Path(folder)/ARCHIVE).open("rb") as stream:
-        data = read_package(stream,tag[1:])
     legacy = hashlib.md5(data,usedforsecurity=False).hexdigest()
     return (f"PDFVectorTrim {tag} · Windows x64\n"
-            f"源码 https://github.com/popowk/PDFVectorTrim/tree/{commit}\n"
+            f"源码 https://github.com/{REPO}/tree/{commit}\n"
             f"{ARCHIVE} · {(Path(folder)/ARCHIVE).stat().st_size:,} 字节\n"
             f"ZIP SHA-256  {pair[0]}\n"
             f"{EXE} · {len(data):,} 字节\n"
@@ -76,12 +63,12 @@ def review_info(folder,doc,tag,commit):
 
 
 def main():
-    if os.environ.get('GITHUB_REPOSITORY')!='popowk/PDFVectorTrim' or os.environ.get('GITHUB_REF')!='refs/heads/main':
+    if os.environ.get('GITHUB_REPOSITORY')!=REPO or os.environ.get('GITHUB_REF')!='refs/heads/main':
         raise RuntimeError('Only run on the canonical main branch')
     if sys.argv[1:]==["--preflight"]:
         return preflight()
-    api='repos/popowk/PDFVectorTrim/releases'
-    expected='v'+Path('VERSION').read_text(encoding='ascii').strip()
+    api=f'repos/{REPO}/releases'
+    expected='v'+CURRENT
     def latest():
         data=json.loads(gh('api',api+'/latest'))
         if data['tag_name']!=expected or data['draft'] or data['prerelease']:

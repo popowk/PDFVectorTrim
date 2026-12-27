@@ -10,9 +10,9 @@ int wmain(int argc,wchar_t **argv){
  if(!payloadFiles(argv[1],1)||!payloadFiles(argv[1],0))return 2;
  if(!CreateDirectoryW(L"extra",NULL))return 3;
  if(payloadFiles(argv[1],0)||!RemoveDirectoryW(L"extra"))return 4;
- if(!CopyFileW(L"VERSION",L"unexpected.py",TRUE))return 5;
+ if(!CopyFileW(L"run.py",L"unexpected.py",TRUE))return 5;
  if(payloadFiles(argv[1],0)||!DeleteFileW(L"unexpected.py"))return 6;
- if(!payloadFiles(argv[1],0)||!DeleteFileW(L"VERSION"))return 7;
- if(payloadFiles(argv[1],0)||GetFileAttributesW(L"VERSION")!=INVALID_FILE_ATTRIBUTES)return 8;
+ if(!payloadFiles(argv[1],0)||!DeleteFileW(L"run.py"))return 7;
+ if(payloadFiles(argv[1],0)||GetFileAttributesW(L"run.py")!=INVALID_FILE_ATTRIBUTES)return 8;
  return 0;
 }

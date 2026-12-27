@@ -1,6 +1,6 @@
 """Keep software installation out of the desktop client and check all release artifacts."""
 from pathlib import Path
-from unittest import TestCase
+from unittest import TestCase, mock
 import ast
 import os
 import subprocess
@@ -40,6 +40,22 @@ class SafetyTests(TestCase):
             for encoding in ('utf-8', 'utf-16-le'):
                 self.assertFalse(marker.encode(encoding) in binary, marker)
 
+    def test_desktop_scripts_match_reviewed_sources(self):
+        self.assertEqual({s.name for s in (ROOT/'core').glob('*.py')},set(u.CLIENT_SCRIPTS))
+        self.assertFalse({'updates.py','winsafety.py','release_package.py'}.intersection(u.CLIENT_SCRIPTS))
+
+    def test_reject_stale_or_unexpected_worker(self):
+        import struct
+        for name,body,reason in [('updates.py',b'', 'Unexpected update'),
+                                 ('extra.py',b'', 'Unexpected or duplicate'),
+                                 ('run.py',b'old', 'differs from the source')]:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as d:
+                entry=struct.pack('<II',len(name),len(body))+name.encode()+body
+                block=b'VTB1'+struct.pack('<I',11)+entry*11
+                with mock.patch.object(scan_release,'verify_package',return_value=block), \
+                     mock.patch.object(scan_release.shutil,'copyfile'):
+                    self.assertRaisesRegex(ValueError,reason,scan_release.stage,ROOT,Path(d),'',u.sha(block),len(block))
+
     def test_release_scan_prevents_incomplete_publish(self):
         clean = 'Scanned files: 253\nInfected files: 0\n'
         scan_release.check_summary(clean, 253)
@@ -55,7 +71,7 @@ class SafetyTests(TestCase):
         blob = (ROOT/'build/runtime.bin').read_bytes()
         with tempfile.TemporaryDirectory() as d:
             stage = Path(d)
-            self.assertRaises(ValueError, scan_release.verify, folder, '0'*64)
+            self.assertRaises(ValueError, u.verify_package, folder, '0'*64)
             expected = scan_release.stage(folder,stage,digest,u.sha(blob),len(blob))
             self.assertGreater(expected, 200)
             self.assertEqual((stage/u.EXE).read_bytes(), (folder/u.EXE).read_bytes())

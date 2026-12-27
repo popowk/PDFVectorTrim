@@ -1,10 +1,10 @@
 """Run with Python 3.12/3.13 + pypdfium2. Optional VTPDF / VTEDIT pair for a real-file regression."""
-import tempfile,sys,os,io,unittest,shutil,subprocess,concurrent.futures
+import tempfile,sys,os,unittest,shutil,subprocess,concurrent.futures
 from pathlib import Path
 from unittest import mock
 root=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(root/'core'),str(root/'core'/'pypdf.zip')]
-import engine,illustrator,markers
+import engine,illustrator
 from pypdf import PdfWriter,PdfReader
 from pypdf.generic import NameObject as N,DictionaryObject as D,ArrayObject as A,NumberObject as Num,FloatObject as F,DecodedStreamObject as Stream,BooleanObject as Bool
 

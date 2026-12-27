@@ -1,6 +1,4 @@
 """Cross-build the offline Windows application, with an explicit allowlist of inputs."""
-import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,14 +14,11 @@ ROOT=Path(__file__).resolve().parents[1]
 os.chdir(ROOT)
 work=ROOT/'build'
 dist=ROOT/'dist'
-version=Path('VERSION').read_text().strip()
-if not re.fullmatch(r'(?:0|[1-9]\d{0,4})(?:\.(?:0|[1-9]\d{0,4})){2}',version) or max(map(int,version.split('.')))>65535:
-    raise ValueError("Bad version")
-if not sys.flags.dont_write_bytecode:
-    sys.dont_write_bytecode=True
-
-def digest(b):
-    return hashlib.sha256(b).hexdigest()
+sys.dont_write_bytecode=True
+sys.path.insert(0,str(ROOT/'ci'))
+from release_package import (ARCHIVE,CLIENT_SCRIPTS,CURRENT as version,EXE,
+                             inspect_pe,number,read_package,sha as digest)
+number(version)
 
 def payload():
     inputs={}
@@ -49,7 +44,7 @@ def payload():
         with zipfile.ZipFile(loc) as z:
             for info in z.infolist():
                 if not info.is_dir():add(info.filename,z.read(info))
-    for n in ['engine.py','illustrator.py','markers.py','run.py','diagnostics.py','probe.py','resources.py','review.py','artwork.py','exports.py','drawingml.py','vectors.py']:
+    for n in CLIENT_SCRIPTS:
         b=Path('core',n).read_bytes()
         compile(b,n,'exec')
         add(n,b)
@@ -58,7 +53,6 @@ def payload():
     add('blank.pptx',blank())
     add('VTracer-LICENSE.txt',Path('docs/VTracer-LICENSE.txt').read_bytes())
     add('review.html',Path('core/review.html').read_text(encoding='utf-8').encode('utf-8'))
-    add('VERSION',(version+'\n').encode('ascii'))
     out=bytearray(b'VTB1'+struct.pack('<I',len(inputs)))
     for name,b in sorted(inputs.values()):
         nb=name.encode('ascii')
@@ -73,14 +67,12 @@ def build():
     (work/'vtbuild.h').write_text('#define VT_VERSION L"'+version+'"\n#define VT_CACHE L"'+version+'-'+digest(blob)[:20]+'"\n')
     subprocess.run([sys.executable,'app/resources.py'],check=True)
     zig=([os.environ['ZIG']] if os.environ.get('ZIG') else ['zig'] if shutil.which('zig') else [sys.executable,'-m','ziglang'])
-    exe=dist/'PDFVectorTrim.exe'
+    exe=dist/EXE
     args=['cc','-target','x86_64-windows-gnu','-municode','-Wl,--subsystem,windows',
         '-Os','-s','-Wall','-Wextra','-Werror','-fstack-protector-strong',
         '-ffile-prefix-map='+str(ROOT)+'=.','-Ibuild','app/main.c','build/VectorTrim.res','-o',str(exe),
-        '-luser32','-lshell32','-lgdi32','-lcomdlg32','-lcomctl32','-ladvapi32','-lversion','-lgdiplus','-ldwmapi','-lbcrypt']
+        '-luser32','-lshell32','-lgdi32','-lcomdlg32','-ladvapi32','-lgdiplus','-ldwmapi','-lbcrypt']
     subprocess.run(zig+args,check=True)
-    sys.path.insert(0,str(ROOT/'ci'))
-    from release_package import ARCHIVE,EXE,inspect_pe,read_package
     data=exe.read_bytes()
     if data.count(blob)!=1 or str(ROOT).encode() in data:raise ValueError('Bundle verification')
     inspect_pe(data,version)

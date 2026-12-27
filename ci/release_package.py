@@ -1,5 +1,4 @@
 """Offline release validation for the build pipeline only. Never shipped in the desktop app."""
-from dataclasses import dataclass
 from pathlib import Path
 import hashlib
 import os
@@ -14,8 +13,10 @@ REPO='popowk/PDFVectorTrim'
 EXE='PDFVectorTrim.exe'
 ARCHIVE='PDFVectorTrim-Windows-x64.zip'
 MAX_SIZE=128*1024*1024
+CLIENT_SCRIPTS=('artwork.py','diagnostics.py','drawingml.py','engine.py','exports.py',
+                'illustrator.py','markers.py','probe.py','resources.py','review.py','run.py','vectors.py')
 
-class PackageError(Exception):
+class PackageError(ValueError):
     pass
 
 def require(ok,why='发布信息不完整。'):
@@ -27,29 +28,21 @@ def number(text):
     require(max(t)<=65535)
     return t
 
-@dataclass(frozen=True)
-class Release:
-    version:str
-    size:int
-    sha:str
-
-def parse(doc,local=CURRENT):
+def published_asset(doc,expected):
+    """Check the one stable tag being published. No client-side version negotiation."""
     require(isinstance(doc,dict) and doc.get('draft') is False and doc.get('prerelease') is False)
-    tag=doc.get('tag_name')
-    require(isinstance(tag,str) and tag.startswith('v'))
-    v=tag[1:]
-    if number(v)<=number(local):return None
+    require(doc.get('tag_name')==expected=='v'+CURRENT and number(CURRENT)!=(0,0,0),'Unexpected package version')
     assets=doc.get('assets')
     require(isinstance(assets,list))
     matches=[a for a in assets if isinstance(a,dict) and a.get('name')==ARCHIVE]
     require(len(matches)==1 and matches[0].get('state')=='uploaded','正式版缺少唯一的 Windows ZIP 包。')
     asset=matches[0]
-    url=f'https://github.com/{REPO}/releases/download/{tag}/{ARCHIVE}'
+    url=f'https://github.com/{REPO}/releases/download/{expected}/{ARCHIVE}'
     require(asset.get('browser_download_url')==url,'下载地址与指定仓库不符。')
     sha=asset.get('digest');size=asset.get('size')
     require(isinstance(sha,str) and re.fullmatch(r'sha256:[0-9a-f]{64}',sha),'GitHub 未提供有效的 SHA-256，已停止发布。')
     require(type(size) is int and 65536<=size<=MAX_SIZE,'发布文件大小异常。')
-    return Release(v,size,sha[7:])
+    return size,sha[7:]
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
@@ -121,3 +114,17 @@ def read_package(stream,version):
         raise PackageError(why) from e
     inspect_pe(data,version)
     return data
+
+def verify_package(folder,digest,size=None):
+    """Use the same checked ZIP and binary bytes for staging, publishing and review."""
+    package=Path(folder)/ARCHIVE
+    with package.open('rb') as stream:
+        length=os.fstat(stream.fileno()).st_size
+        if (not 22<=length<=MAX_SIZE or (size is not None and length!=size)
+                or hashlib.file_digest(stream,'sha256').hexdigest()!=digest):
+            raise ValueError('ZIP digest or size mismatch')
+        binary=read_package(stream,CURRENT)
+    sums=(Path(folder)/'SHA256SUMS.txt').read_text(encoding='ascii').splitlines()
+    if sums!=[digest+'  '+ARCHIVE,sha(binary)+'  '+EXE]:
+        raise ValueError('Release checksums do not match')
+    return binary

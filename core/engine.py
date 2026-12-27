@@ -1,6 +1,6 @@
 """PDFVectorTrim • PDF in, validated new file out. No Illustrator automation."""
 from __future__ import annotations
-import concurrent.futures,hashlib,io,json,logging,os,re,subprocess,sys,tempfile,zlib
+import concurrent.futures,hashlib,io,json,logging,os,subprocess,sys,tempfile,zlib
 from dataclasses import dataclass
 from pathlib import Path
 from pypdf import PdfReader,PdfWriter
@@ -135,12 +135,6 @@ def get_body(pg):
     if len(val)>MAXDECODE:raise Keep()
     return val
 
-def generic_ok(pg):
-    if '/Resources' in pg and '/XObject' in pg['/Resources']:
-        resources=pg['/Resources']['/XObject']
-        if len(resources)>3000:return False
-    return True
-
 def rebuild(reader,pages,data,progress,signals,resources):
     layout=[];npoints=0;budget=0
     for idx,pg in enumerate(pages):
@@ -150,15 +144,16 @@ def rebuild(reader,pages,data,progress,signals,resources):
         budget+=len(old)
         if budget>MAXDECODE:raise Keep()
         body=old;hits=0;nodes=0
-        if '/Resources' in pg and '/XObject' in pg['/Resources']:
+        has_objects='/Resources' in pg and '/XObject' in pg['/Resources']
+        if has_objects:
             try:
                 body,hits,nodes=collapse(reader,pg,data,old)
             except (Keep,ValueError,KeyError,OverflowError,AttributeError,TypeError,zlib.error):
-                if not generic_ok(pg):raise Keep('本页包含大量无法安全合并的对象，保留原结构。')
+                if len(pg['/Resources']['/XObject'])>3000:raise Keep('本页包含大量无法安全合并的对象，保留原结构。')
         if not hits:
             signals.page(old)
-            if '/Resources' in pg and '/XObject' in pg['/Resources']:resources.apply(pg,reader,old)
-        if hits:
+            if has_objects:resources.apply(pg,reader,old)
+        else:
             res=DictionaryObject(dict(pg['/Resources']))
             del res['/XObject'];pg[N('/Resources')]=res
         layout.append((hits,sha(body)))
@@ -183,6 +178,9 @@ def rebuild(reader,pages,data,progress,signals,resources):
         if hits and '/XObject' in new['/Resources']:raise Mismatch('有散点未完整处理')
     return candidate,[i for i,_ in layout],npoints
 
+def temporary(folder):
+    return tempfile.NamedTemporaryFile(dir=folder,prefix='.vt-',suffix='.part',delete=False)
+
 def destination(src):
     want=src.parent if src.parent.name.lower()=='vectortrim' else src.parent/'VectorTrim'
     for folder in (want,Path.home()/'VectorTrim'):
@@ -190,35 +188,60 @@ def destination(src):
         try:
             folder.mkdir(exist_ok=True)
             if not clean(folder):continue
-            temp=tempfile.NamedTemporaryFile(mode='wb',dir=folder,prefix='.vt-',suffix='.part',delete=False)
-            return folder.resolve(),temp
+            folder=folder.resolve()
+            return folder,temporary(folder)
         except OSError:pass
     raise Invalid('无法建立可写的副本文件夹。')
 
-def atomic_new(tmp,target):
-    # Win32 MoveFile (os.rename) never replaces a destination on Windows.
-    if os.name=='nt':os.rename(tmp,target)
-    else:os.link(tmp,target)
+def verify_bytes(path,expected,message):
+    with path.open('rb') as f:
+        if hashlib.file_digest(f,'sha256').hexdigest()!=sha(expected):raise Invalid(message)
+
+def write_checked(fh,content):
+    with fh:
+        fh.write(content);fh.flush();os.fsync(fh.fileno())
+        if os.fstat(fh.fileno()).st_size!=len(content):raise Invalid('导出写入不完整。')
+    verify_bytes(Path(fh.name),content,'写入校验失败。')
+
+def save_unique(tmp,base,suffix,*,source,limit=10000):
+    # Create a new file atomically. Neither operation can overwrite a concurrent save.
+    for n in range(1,limit):
+        dest=tmp.with_name(base+('' if n==1 else f'-{n}')+suffix)
+        if dest==source or not clean(dest):continue
+        try:
+            if os.name=='nt':os.rename(tmp,dest)
+            else:os.link(tmp,dest)
+            return dest
+        except (FileExistsError,IsADirectoryError):continue
+    raise Invalid('同名副本过多，未覆盖任何文件。')
+
+def save_outputs(src,original,outputs,*,pdf_mode=None):
+    """Verify the entire set and recheck the source before publishing any file."""
+    staged=[];total=0
+    try:
+        for suffix,data in outputs:
+            total+=len(data)
+            if not data:raise Invalid('输出内容为空。')
+            if not pdf_mode and total>MAXFILE:raise Invalid('导出总量超过 384 MB，请拆分文件。')
+            if not staged:folder,fh=destination(src)
+            else:fh=temporary(folder)
+            staged.append((Path(fh.name),suffix))
+            write_checked(fh,data)
+        if not staged:raise Invalid('没有可保存的文件。')
+        verify_bytes(src,original,'原文件正在被其他程序改动，请稍后重试。')
+        if pdf_mode:
+            base=src.stem[:min(135,max(10,(235-len(str(folder)))//2))].rstrip('. ') or 'Artwork'
+        else:
+            base=src.stem[:min(116,max(8,(225-len(str(folder)))//2))].rstrip('. ') or 'Figure'
+        base+='-VT-copy' if pdf_mode=='copy' else '-VT'
+        return [save_unique(tmp,base,tag,source=src) for tmp,tag in staged],total
+    finally:
+        for tmp,_ in staged:tmp.unlink(missing_ok=True)
 
 def publish(src,data,content,mode):
-    if not content or src.suffix.lower()!='.pdf':raise Invalid('输出数据或文件名无效。')
-    folder,fh=destination(src);temp=Path(fh.name)
-    try:
-        with fh:
-            fh.write(content);fh.flush();os.fsync(fh.fileno())
-        if sha(temp.read_bytes())!=sha(content):raise Invalid('写入校验失败。')
-        if sha(src.read_bytes())!=sha(data):raise Invalid('原文件正在被其他程序改动，请稍后重试。')
-        tail='-VT' if mode!='copy' else '-VT-copy'
-        base=src.stem[:min(135,max(10,(235-len(str(folder)))//2))].rstrip('. ') or 'Artwork'
-        for n in range(1,10000):
-            dest=folder/(base+tail+('' if n==1 else '-'+str(n))+'.pdf')
-            if not clean(dest) or dest==src:continue
-            try:
-                atomic_new(temp,dest)
-                return dest
-            except (FileExistsError,IsADirectoryError):continue
-        raise Invalid('同名副本过多，未覆盖任何文件。')
-    finally:temp.unlink(missing_ok=True)
+    if src.suffix.lower()!='.pdf':raise Invalid('输出文件名无效。')
+    paths,_=save_outputs(src,data,[('.pdf',content)],pdf_mode=mode)
+    return paths[0]
 
 def process(path,progress=lambda n,msg:None,parallel=True,*,prepare=False):
     given=Path(path).expanduser()

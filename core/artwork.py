@@ -41,7 +41,6 @@ class Art:
     box:tuple
     items:list=field(default_factory=list)
     notes:set=field(default_factory=set)
-    label:str=''
 
 def bounds(cmds):
     pts=[(s[i],s[i+1]) for s in cmds for i in range(1,len(s),2)]
@@ -200,16 +199,15 @@ def figures(art):
         if re.fullmatch(r'\s*(?:fig(?:ure)?\.?|图)\s*',title,re.I):
             parts=[z for z in labels[max(0,i-8):i+9] if abs(z.box[1]-v.box[1])<v.size*.6 and -.1<=z.box[0]-v.box[2]<v.size*2]
             if parts:title+=' '+min(parts,key=lambda z:z.box[0]).text
-        match=CAPTION.match(title)
-        if match:captions.append((v,match.group().strip()))
+        if CAPTION.match(title):captions.append(v)
     if len(captions)>32 or len(captions)*len(art.items)>1500000:raise ValueError('图注过多，请分段导出。')
     result=[]
-    for cap,name in captions:
+    for cap in captions:
         left,top,right,_=cap.box
         lo,hi=0,width
         if left>width*.49:lo=width*.49
-        elif right<width*.51 and any(c.box[0]>width*.49 and abs(c.box[1]-top)<height*.2 for c,n in captions):hi=width*.51
-        limit=max([0]+[c.box[3] for c,n in captions if c.box[3]<top-5 and lo<=c.box[0]<hi])
+        elif right<width*.51 and any(c.box[0]>width*.49 and abs(c.box[1]-top)<height*.2 for c in captions):hi=width*.51
+        limit=max([0]+[c.box[3] for c in captions if c.box[3]<top-5 and lo<=c.box[0]<hi])
         objects=[v for v in shapes if v.box[1]>=limit and v.box[3]<=top+1 and v.box[0]>=lo-3 and v.box[2]<=hi+3]
         objects.sort(key=lambda v:-v.box[3])
         group=[];edge=top
@@ -225,5 +223,5 @@ def figures(art):
         ids={id(v) for v in group+extras}
         selected=[v for v in art.items if id(v) in ids]
         a,b,c,d=union(selected)
-        result.append(Art((max(0,a-4),max(0,b-4),min(width,c+4),min(height,d+4)),selected,art.notes.copy(),name))
+        result.append(Art((max(0,a-4),max(0,b-4),min(width,c+4),min(height,d+4)),selected,art.notes.copy()))
     return result

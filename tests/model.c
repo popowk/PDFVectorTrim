@@ -18,7 +18,7 @@ int main(void){
  assert(percent==69&&!wcscmp(statusText,L"核对文字"));
  receive('O',L"C:\\art\\volcano-VT.pdf");
  receive('K',L"vector");receive('S',L"25.87 MB");receive('T',L"311 KB");
- receive('G',L"118");receive('R',L"-98.8%");receive('A',L"sent");
+ receive('G',L"118");receive('R',L"-98.8%");
  receive('F',L"problem.pdf");receive('E',L"文件已加密");
  receive('F',L"draw.pdf");receive('K',L"compressed");receive('O',L"D:\\draw-VT.pdf");receive('V',L"3 页");
  finishJob(1);
@@ -32,23 +32,23 @@ int main(void){
  reviewBusy=1;assert(!hit(300,350)&&!hit(572,95)&&!tabNext(0));reviewBusy=0;
  receive('X',L"bad");assert(hit(300,350)==NONE);
  assert(!wcscmp(basenameOf(jobs[idx].out),L"volcano-VT.pdf"));
- assert(jobs[idx].sent&&jobs[idx].mode==VECTOR&&jobs[idx].ratio==118);
- idx=2;assert(jobs[idx].mode==COMPRESSED&&!jobs[idx].sent&&!jobs[idx].error[0]);
+ assert(jobs[idx].mode==VECTOR&&jobs[idx].ratio==118);
+ idx=2;assert(jobs[idx].mode==COMPRESSED&&!jobs[idx].error[0]);
  assert(hit(490,98)==PREV&&hit(582,95)==NONE);
  showHelp=1;assert(hit(540,350)==BACK&&hit(490,98)==NONE&&tabNext(0)==BACK);
  startJob(1);receive('E',L"安装组件失败");finishJob(1);
  assert(!showHelp&&num==1&&!jobs[0].out[0]&&jobs[0].error[0]);
  startJob(1);receive('F',L"map.pdf");receive('O',L"map-VT-copy.pdf");
  receive('K',L"copy");receive('E',L"未找到 Illustrator");finishJob(1);
- assert(jobs[0].mode==UNCHANGED&&jobs[0].error[0]&&!jobs[0].sent&&hit(130,350)==FOLDER);
+ assert(jobs[0].mode==UNCHANGED&&jobs[0].error[0]&&hit(130,350)==FOLDER);
  startJob(2);receive('F',L"1.pdf");receive('O',L"out.pdf");finishJob(1);
  assert(num==2&&idx==1&&jobs[1].error[0]);
  startJob(MAX_JOB);
  for(int i=0;i<MAX_JOB;i++){
-  receive('F',L"test.pdf");receive('K',L"copy");receive('O',L"copy.pdf");receive('A',L"sent");
+  receive('F',L"test.pdf");receive('K',L"copy");receive('O',L"copy.pdf");
  }
  receive('F',L"overflow.pdf");finishJob(0);
- assert(num==MAX_JOB&&!wcscmp(jobs[num-1].name,L"test.pdf")&&jobs[0].sent);
+ assert(num==MAX_JOB&&!wcscmp(jobs[num-1].name,L"test.pdf")&&!wcscmp(jobs[0].out,L"copy.pdf"));
  assert(focusId==0&&percent==0&&expected==24);
  assert(hit(404,30)==UP_CHECK);
  assert(!linkURL(UP_CHECK)&&!linkURL(BACK)&&!linkURL(NONE));
