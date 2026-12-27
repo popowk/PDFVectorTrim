@@ -1,38 +1,10 @@
 """Optional vector exports. Never overwrite original files, exports or work in progress."""
-import os,tempfile
+from collections import Counter
 from pathlib import Path
 import pypdfium2 as pdf
 import engine,artwork,vectors,drawingml
 
 IMAGES={'.png','.jpg','.jpeg','.webp'}
-
-def save(src,original,outputs):
-    folder,probe=engine.destination(src)
-    probe.close();Path(probe.name).unlink(missing_ok=True)
-    staged=[];total=0
-    try:
-        for tag,data in outputs:
-            total+=len(data)
-            if not data or total>engine.MAXFILE:raise ValueError('导出总量超过 384 MB，请拆分文件。')
-            with tempfile.NamedTemporaryFile(dir=folder,prefix='.vt-',suffix='.part',delete=False) as f:
-                staged.append((tag,Path(f.name)))
-                f.write(data);f.flush();os.fsync(f.fileno())
-                if os.fstat(f.fileno()).st_size!=len(data):raise ValueError('导出写入不完整。')
-            if engine.sha(staged[-1][1].read_bytes())!=engine.sha(data):raise ValueError('导出文件校验失败。')
-        if engine.sha(src.read_bytes())!=engine.sha(original):raise ValueError('源文件有变化，请重新导出。')
-        base=src.stem[:min(116,max(8,(225-len(str(folder)))//2))].rstrip('. ') or 'Figure'
-        result=[]
-        for tag,tmp in staged:
-            for i in range(1,10000):
-                dst=folder/(base+'-VT'+('' if i==1 else f'-{i}')+tag)
-                if dst==src or not engine.clean(dst):continue
-                try:
-                    engine.atomic_new(tmp,dst);result.append(dst);break
-                except (FileExistsError,IsADirectoryError):continue
-            else:raise ValueError('同名导出文件过多，请换个文件名。')
-        return result,total
-    finally:
-        for _,tmp in staged:tmp.unlink(missing_ok=True)
 
 def convert(path,fmt,crop,progress):
     src=Path(path).expanduser().resolve(strict=True)
@@ -65,9 +37,8 @@ def convert(path,fmt,crop,progress):
                 if len(arts)>160:raise ValueError('插图超过 160 张，请拆分论文。')
         if not arts or not any(a.items for a in arts):
             raise ValueError('未找到有明确图注的插图，请关闭「只提取论文插图」后导出整页。' if crop else '未找到可导出的图形或文字。')
-    paths=sum(o.kind=='path' for a in arts for o in a.items)
-    texts=sum(o.kind=='text' for a in arts for o in a.items)
-    pictures=sum(o.kind=='image' for a in arts for o in a.items)
+    counts=Counter(o.kind for a in arts for o in a.items)
+    paths,texts,pictures=counts['path'],counts['text'],counts['image']
     notes=set().union(*(a.notes for a in arts))
     progress(77,'创建 PowerPoint 原生图形与文字' if fmt=='pptx' else '写入自包含 SVG')
     if fmt=='pptx':
@@ -78,7 +49,7 @@ def convert(path,fmt,crop,progress):
             return '.svg' if len(arts)==1 else f'-p{i:03}.svg'
         outputs=((tag(i),vectors.svg(art)) for i,art in enumerate(arts,1))
     progress(90,'校验后另存新文件')
-    files,size=save(src,data,outputs)
+    files,size=engine.save_outputs(src,data,outputs)
     unit='图' if crop else '页'
     detail=f'{paths:,} 个'+('自由形状' if fmt=='pptx' else '矢量路径')+f'，{texts:,} 段文字，{pictures:,} 张内嵌图片'
     if image:hint='自动描摹为近似轮廓，图片里的文字也会转为路径。'

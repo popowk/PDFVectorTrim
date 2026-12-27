@@ -1,5 +1,5 @@
 """Isolated entry for the native Windows frontend. No shell expansion or COM."""
-import os,sys
+import sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parent
 sys.path[:0]=[str(ROOT),str(ROOT/'pypdf.zip')]
@@ -26,7 +26,7 @@ def dispatch(argv):
     if argv[:1]==['--figures']:crop=True;argv=argv[1:]
     if not argv or len(argv)>24:line('E','请一次选择 1 至 24 个文件。');return 1
     error=0;saved=0;opened=0;exe=None;detected=False;plain=0
-    for i,item in enumerate(argv):
+    for item in argv:
         p=Path(item)
         line('F',p.name)
         try:
@@ -40,13 +40,11 @@ def dispatch(argv):
             saved+=1
             if result.mode=='copy':plain+=1
             line('O',result.output)
-            saving=(1-result.size/result.original)*100
-            detail=fmt_size(result.original)+'   →   '+fmt_size(result.size)
-            if saving>0:detail+='      减少 %.1f%%'%saving
-            line('M',detail)
+            ratio=result.size/result.original
+            delta=(ratio-1)*100
             line('S',fmt_size(result.original))
             line('T',fmt_size(result.size))
-            line('R',f'{-saving:+.1f}%' if abs(saving)>=.05 else '0%')
+            line('R',f'{delta:+.1f}%' if abs(delta)>=.05 else '0%')
             if result.fingerprint:
                 line('V',f'{result.kind}  ·  {result.pages} 页')
                 line('I',p.resolve())
@@ -54,7 +52,7 @@ def dispatch(argv):
             else:
                 name,unit=result.kind.split(' · ')
                 line('V',f'{name}  ·  {result.pages} {unit}')
-            line('G',f'{min(max(0,round(10000*result.size/result.original)),10000)}')
+            line('G',min(round(10000*ratio),10000))
             line('D',result.detail)
             line('K',result.mode)
             line('H',result.hint)
@@ -65,7 +63,6 @@ def dispatch(argv):
                 if not exe:raise ValueError('未找到 Illustrator 31.x，请从文件夹打开副本。')
                 illustrator.launch(exe,files[0],p,extras=files[1:])
                 opened+=1
-                line('A','sent')
             line('P','100 已保存独立副本')
         except (engine.Invalid,ValueError,FileNotFoundError) as ex:
             error+=1;line('E',str(ex)[:195])
@@ -81,6 +78,7 @@ def dispatch(argv):
 
 def self_test():
     import io,engine,illustrator,review,exports
+    if not callable(illustrator.launch) or not callable(review.report):raise ValueError('Desktop integrations')
     from PIL import Image,features
     if not features.check('webp') or not features.check('jpg'):raise ValueError("Image codecs")
     b=io.BytesIO()

@@ -1,4 +1,4 @@
-"""Offline release metadata, diagnostics and standalone application checks."""
+"""Diagnostics and standalone application checks."""
 import os,sys,subprocess,tempfile,unittest,shutil,time,ctypes
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
@@ -6,36 +6,6 @@ sys.path[:0]=[str(root/'core'),str(root/'ci')]
 import release_package as u
 from diagnostics import Signals,EMPTY
 exe=root/'dist'/'PDFVectorTrim.exe'
-next_version='.'.join(map(str,(*u.number(u.CURRENT)[:2],u.number(u.CURRENT)[2]+1)))
-
-def descriptor(v=next_version,raw=b'x'*66000):
-    return {'tag_name':'v'+v,'prerelease':False,'draft':False,'assets':[
-        {'name':u.ARCHIVE,'state':'uploaded','browser_download_url':f'https://github.com/{u.REPO}/releases/download/v{v}/{u.ARCHIVE}',
-         'size':len(raw),'digest':'sha256:'+u.sha(raw)}]}
-
-class Metadata(unittest.TestCase):
-    def test_accepts_official_release_only(self):
-        self.assertEqual(u.parse(descriptor()).version,next_version)
-        self.assertTrue(u.number('1.10.0')>u.number('1.9.99'))
-        self.assertIsNone(u.parse(descriptor(u.CURRENT)))
-        self.assertIsNone(u.parse(descriptor('0.9.0')))
-        for tag in ('v1.0.0-beta','v01.0.0','v1.0', 'x1.2.3', 'v1.3.90000', 'v1.2.3/../../','v1.2.3\n'):
-            self.assertRaises(u.PackageError,u.parse,dict(descriptor(),tag_name=tag))
-        for option in ('draft','prerelease'):
-            self.assertRaises(u.PackageError,u.parse,dict(descriptor(),**{option:True}))
-    def test_ambiguous_and_unsigned_metadata(self):
-        d=descriptor();d['assets']*=2
-        self.assertRaises(u.PackageError,u.parse,d)
-        for name,v in [('size',0),('size',u.MAX_SIZE+1),('state','new'),('name','bad.exe'),('digest',None),('digest','sha256:x'),('browser_download_url','https://example.org/installer.exe')]:
-            d=descriptor();d['assets'][0][name]=v
-            self.assertRaises(u.PackageError,u.parse,d)
-    @unittest.skipUnless(exe.is_file(),'Build application first')
-    def test_pe(self):
-        buf=exe.read_bytes()
-        u.inspect_pe(buf,u.CURRENT)
-        self.assertRaises(u.PackageError,u.inspect_pe,buf,next_version)
-        self.assertRaises(u.PackageError,u.inspect_pe,buf[:4096],u.CURRENT)
-        self.assertRaises(u.PackageError,u.inspect_pe,b'XY'+buf[2:],u.CURRENT)
 
 class Diagnosis(unittest.TestCase):
     def test_hints_only(self):

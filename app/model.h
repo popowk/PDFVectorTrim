@@ -16,7 +16,7 @@ enum {HOME, BUSY, DONE};
 enum {UNCHANGED, VECTOR, COMPRESSED, AS_SVG, AS_PPTX};
 typedef struct {
  wchar_t name[1024],out[4096],input[36],output[36],delta[36],pages[60],original[4096],hashPair[140],desc[520],hint[512],error[900];
- int mode,ratio,sent;
+ int mode,ratio;
 } Row;
 static Row jobs[MAX_JOB];
 static int outputKind,figuresOnly,reviewBusy;
@@ -64,7 +64,6 @@ static void receive(unsigned key,const wchar_t *v){
  case 'D':putText(j->desc,v);break;
  case 'E':putText(j->error,v);break;
  case 'K':j->mode=!wcscmp(v,L"svg")?AS_SVG:!wcscmp(v,L"pptx")?AS_PPTX:!wcscmp(v,L"vector")?VECTOR:!wcscmp(v,L"compressed")?COMPRESSED:UNCHANGED;break;
- case 'A':j->sent=!wcscmp(v,L"sent");break;
  }
 }
 static void finishJob(int code){

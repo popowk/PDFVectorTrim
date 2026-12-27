@@ -1,10 +1,10 @@
 """Regression coverage for native paths, local comparisons and shared resources."""
 from pathlib import Path
 from xml.etree import ElementTree as ET
-import io,json,os,re,sys,subprocess,tempfile,unittest,zipfile
+import json,os,re,sys,subprocess,tempfile,unittest,zipfile
 from PIL import Image,ImageDraw
 from pptx import Presentation
-from test_all import D,N,Num,Stream,A,PdfWriter,PdfReader,root,sample,stream
+from test_all import D,N,Num,A,PdfWriter,PdfReader,root,stream
 import engine,artwork,exports,review,probe,vectors,drawingml
 
 def paper(path,caption=True):
@@ -71,6 +71,25 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(content,src.read_bytes())
         _,again=exports.convert(src,'pptx',False,silent)
         self.assertNotEqual(decks,again)
+
+    def test_incomplete_export_leaves_no_partial_files(self):
+        src=paper(self.src)
+        raw=src.read_bytes()
+        with self.assertRaises(engine.Invalid):
+            engine.save_outputs(src,raw,[('-p001.svg',b'<svg/>'),('-p002.svg',b'')])
+        self.assertEqual(list((self.dir/'VectorTrim').iterdir()),[])
+        self.assertEqual(src.read_bytes(),raw)
+
+    def test_export_rechecks_original_after_staging(self):
+        src=paper(self.src)
+        def outputs():
+            yield '-p001.svg',b'<svg/>'
+            src.write_bytes(b'edited during export')
+            yield '-p002.svg',b'<svg/>'
+        with self.assertRaises(engine.Invalid):
+            engine.save_outputs(src,src.read_bytes(),outputs())
+        self.assertEqual(src.read_bytes(),b'edited during export')
+        self.assertEqual(list((self.dir/'VectorTrim').iterdir()),[])
 
     def test_figures_only(self):
         self.assertTrue(probe.CAPTION.search('标题\n图 12：分类'))
