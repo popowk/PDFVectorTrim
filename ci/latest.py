@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import sys
 
-from release_package import ARCHIVE,CURRENT,EXE,REPO,ROOT,published_asset,sha,verify_package
+from release_package import ARCHIVE,CHECKSUMS,CURRENT,EXE,REPO,ROOT,published_assets,sha,verify_package
 
 def version(tag):
     if not isinstance(tag,str) or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+',tag):
@@ -31,8 +31,9 @@ def gh(*args):
     return subprocess.check_output(['gh',*args],text=True,encoding='utf-8').strip()
 
 def verify(folder,doc,expected):
-    size,digest=published_asset(doc,expected)
-    return digest,verify_package(folder,digest,size)
+    assets=published_assets(doc,expected)
+    size,digest=assets[ARCHIVE]
+    return digest,verify_package(folder,digest,size,manifest=assets[CHECKSUMS])
 
 def check_scanned(digests):
     expected = (os.environ.get("SCANNED_ZIP_SHA"), os.environ.get("SCANNED_EXE_SHA"))
@@ -85,6 +86,14 @@ def verify_notes(doc, info):
         raise ValueError("Published checksums or release notes differ from the verified files")
 
 
+def recheck(current, fresh, expected, info):
+    # The release id alone stays the same if attachments or notes are edited.
+    if (fresh['id'] != current['id'] or fresh.get('target_commitish') != current['target_commitish']
+            or published_assets(fresh, expected) != published_assets(current, expected)):
+        raise RuntimeError('Verified release changed during cleanup')
+    verify_notes(fresh, info)
+
+
 def main():
     if os.environ.get('GITHUB_REPOSITORY')!=REPO or os.environ.get('GITHUB_REF')!='refs/heads/main':
         raise RuntimeError('Only run on the canonical main branch')
@@ -98,8 +107,9 @@ def main():
             raise RuntimeError('Latest published stable release does not match VERSION')
         return data
     current=latest()
+    published_assets(current,expected)
     with tempfile.TemporaryDirectory() as d:
-        gh('release','download',expected,'--pattern',ARCHIVE,'--pattern','SHA256SUMS.txt','--dir',d)
+        gh('release','download',expected,'--pattern',ARCHIVE,'--pattern',CHECKSUMS,'--dir',d)
         info=review_info(d,current,expected,os.environ["GITHUB_SHA"])
         verify_notes(current,info)
         digest=os.environ["SCANNED_ZIP_SHA"]
@@ -110,7 +120,7 @@ def main():
     old=plan(expected,[r for p in pages for r in p])
     print('Verified',expected,digest,'older releases',len(old))
     for tag in old:
-        if latest()['id']!=current['id']:raise RuntimeError('Latest release changed during cleanup')
+        recheck(current,latest(),expected,info)
         gh('release','delete',tag,'--cleanup-tag','--yes')
         print('Pruned',tag)
 
