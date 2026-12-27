@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import sys
-import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -58,25 +57,22 @@ class ReleaseIntegrity(unittest.TestCase):
             with self.subTest(source=source), patch.object(Path, 'read_bytes', changed):
                 self.assertRaisesRegex(u.PackageError, source, u.inspect_pe, data, u.CURRENT)
 
-    def test_public_notes_require_verified_pair(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            folder = Path(tmp)
-            (folder/u.ARCHIVE).write_bytes(b'archive fixture')
-            body = b'application fixture'
-            digest = u.sha((folder/u.ARCHIVE).read_bytes())
-            env = dict(SCANNED_ZIP_SHA=digest, SCANNED_EXE_SHA=u.sha(body))
-            args = folder, 'v'+u.CURRENT, 'a'*40, digest, body
-            with patch.dict(os.environ, env):
-                info = latest.file_info(*args)
-                notes = latest.release_notes(info)
-                self.assertIn(digest, notes)
-                self.assertIn(u.sha(body), notes)
-                self.assertIn('/tree/'+'a'*40, notes)
-                latest.verify_notes({'body': notes.replace('\n', '\r\n')}, info)
-                for stale in (None, '', notes.replace(digest, '1'*64), notes.replace(u.sha(body), '')):
-                    self.assertRaises(ValueError, latest.verify_notes, {'body': stale}, info)
-                os.environ['SCANNED_EXE_SHA'] = '2'*64
-                self.assertRaises(ValueError, latest.file_info, *args)
+    def test_public_notes_require_verified_executable(self):
+        body = b'application fixture'
+        digest = u.sha(body)
+        args = 'v'+u.CURRENT, 'a'*40, body
+        with patch.dict(os.environ, {'SCANNED_EXE_SHA': digest}):
+            info = latest.file_info(*args)
+            notes = latest.release_notes(info)
+            self.assertIn(digest, notes)
+            self.assertIn('/tree/'+'a'*40, notes)
+            latest.verify_notes({'body': notes.replace('\n', '\r\n')}, info)
+            for stale in (None, '', notes.replace(digest, '1'*64), notes.replace(digest, '')):
+                self.assertRaises(ValueError, latest.verify_notes, {'body': stale}, info)
+            os.environ['SCANNED_EXE_SHA'] = '2'*64
+            self.assertRaises(ValueError, latest.file_info, *args)
+            del os.environ['SCANNED_EXE_SHA']
+            self.assertRaises(ValueError, latest.file_info, *args)
 
 
 if __name__ == '__main__':

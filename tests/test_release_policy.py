@@ -5,24 +5,27 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'ci'))
 import latest,merge
 
 class ReleasePolicy(unittest.TestCase):
-    def test_zip_requires_both_current_release_links(self):
-        prefix=f'https://github.com/{latest.REPO}/releases/download/v{latest.CURRENT}/'
-        package=f'[ZIP]({prefix}{latest.ARCHIVE})'
-        sums=f'[SHA-256]({prefix}{latest.CHECKSUMS})'
-        self.assertTrue(latest.zip_declared(package+' '+sums))
-        for text in ('',package,sums,package+package,package+sums.replace(prefix,'other/'),
-                     (package+sums).replace('github.com','example.invalid'),
-                     (package+sums).replace(latest.CURRENT,'0.0.0')):
-            self.assertFalse(latest.zip_declared(text))
+    def test_only_current_exe_link_is_generated(self):
+        notes=latest.release_notes('verified')
+        url=f'https://github.com/{latest.REPO}/releases/download/v{latest.CURRENT}/{latest.EXE}'
+        self.assertIn(f']({url})',notes)
+        self.assertEqual(notes.count('/releases/download/'),1)
+        self.assertNotIn('.zip',notes.lower())
+        self.assertNotIn('SHA256SUMS.txt',notes)
+        for template in ('## PDFVectorTrim 0.0.1 · Windows x64', latest.release_template()+' [old]('+url+'.zip)'):
+            with patch.object(Path,'read_text',return_value=template):
+                self.assertRaises(ValueError,latest.release_template)
 
-    def test_undeclared_zip_blocks_preflight_and_cleanup(self):
+    def test_cleanup_requires_explicit_mode_and_canonical_main(self):
         env={'GITHUB_REPOSITORY':latest.REPO,'GITHUB_REF':'refs/heads/main'}
-        with patch.dict(latest.os.environ,env),patch.object(latest,'release_template',return_value='No downloads'), \
-             patch.object(latest,'gh') as gh,patch.object(latest,'preflight') as prepare:
-            for args in ([],['--preflight']):
+        with patch.dict(latest.os.environ,env),patch.object(latest,'gh') as gh:
+            for args in ([],['--unknown']):
                 with patch.object(sys,'argv',['latest.py',*args]):
-                    self.assertRaisesRegex(RuntimeError,'does not declare',latest.main)
-            prepare.assert_not_called()
+                    self.assertRaises(ValueError,latest.main)
+            latest.os.environ['GITHUB_REF']='refs/heads/topic'
+            for mode in ('--preflight','--verify-and-cleanup'):
+                with patch.object(sys,'argv',['latest.py',mode]):
+                    self.assertRaises(RuntimeError,latest.main)
             gh.assert_not_called()
 
     def test_require_exact_scan_pair(self):
@@ -43,6 +46,7 @@ class ReleasePolicy(unittest.TestCase):
     def test_numeric_latest_and_drafts(self):
         items=[dict(tag_name=t,draft=False) for t in ['v1.0.9','v1.0.10','v0.9.1','reference']]
         items.append(dict(tag_name='v1.1.0',draft=True))
+        items.append(dict(tag_name='v0.8.0',draft=False,prerelease=True))
         self.assertEqual(latest.plan('v1.0.10',items),['v1.0.9','v0.9.1'])
     def test_no_cleanup_if_latest_is_stale(self):
         with self.assertRaises(ValueError):
