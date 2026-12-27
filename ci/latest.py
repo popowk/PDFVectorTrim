@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import sys
 
-from release_package import ARCHIVE,CURRENT,EXE,REPO,published_asset,sha,verify_package
+from release_package import ARCHIVE,CURRENT,EXE,REPO,ROOT,published_asset,sha,verify_package
 
 def version(tag):
     if not isinstance(tag,str) or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+',tag):
@@ -40,16 +40,9 @@ def check_scanned(digests):
         raise ValueError("ZIP or EXE does not match the completed security scan")
 
 
-def preflight():
-    folder = Path("dist")
-    digest = sha((folder/ARCHIVE).read_bytes())
-    check_scanned((digest,sha(verify_package(folder,digest))))
-
-
-def review_info(folder,doc,tag,commit):
-    if not re.fullmatch("[a-f0-9]{40}",commit) or doc.get("target_commitish") != commit:
-        raise ValueError("Release source mismatch")
-    digest,data = verify(folder,doc,tag)
+def file_info(folder, tag, commit, digest, data):
+    if not re.fullmatch("[a-f0-9]{40}", commit) or tag != 'v'+CURRENT:
+        raise ValueError("Release identity mismatch")
     pair = digest,sha(data)
     check_scanned(pair)
     legacy = hashlib.md5(data,usedforsecurity=False).hexdigest()
@@ -60,6 +53,36 @@ def review_info(folder,doc,tag,commit):
             f"{EXE} · {len(data):,} 字节\n"
             f"EXE SHA-256  {pair[1]}\n"
             f"EXE MD5（仅用于比对隔离日志）  {legacy}\n")
+
+
+def release_notes(info):
+    template = (ROOT/'RELEASE.md').read_text(encoding='utf-8').rstrip()
+    if not template.startswith(f"## PDFVectorTrim {CURRENT} "):
+        raise ValueError("Release notes do not match VERSION")
+    return template + "\n\n### 文件校验\n\n" + (
+        "校验值用于核对文件是否与发布记录一致，不能证明文件安全。\n\n"
+        "```text\n" + info + "```\n")
+
+
+def preflight():
+    folder = Path("dist")
+    digest = sha((folder/ARCHIVE).read_bytes())
+    binary = verify_package(folder, digest)
+    info = file_info(folder, 'v'+CURRENT, os.environ['GITHUB_SHA'], digest, binary)
+    (folder/'RELEASE.md').write_text(release_notes(info), encoding='utf-8')
+
+
+def review_info(folder,doc,tag,commit):
+    if not re.fullmatch("[a-f0-9]{40}",commit) or doc.get("target_commitish") != commit:
+        raise ValueError("Release source mismatch")
+    digest,data = verify(folder,doc,tag)
+    return file_info(folder, tag, commit, digest, data)
+
+
+def verify_notes(doc, info):
+    body = doc.get('body')
+    if not isinstance(body, str) or body.replace('\r\n', '\n').strip() != release_notes(info).strip():
+        raise ValueError("Published checksums or release notes differ from the verified files")
 
 
 def main():
@@ -78,6 +101,7 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         gh('release','download',expected,'--pattern',ARCHIVE,'--pattern','SHA256SUMS.txt','--dir',d)
         info=review_info(d,current,expected,os.environ["GITHUB_SHA"])
+        verify_notes(current,info)
         digest=os.environ["SCANNED_ZIP_SHA"]
         print(info)
         with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as summary:

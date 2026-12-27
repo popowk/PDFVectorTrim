@@ -70,7 +70,7 @@ static DWORD WINAPI worker(void *unused){
  (void)unused;
  DWORD code=1;
  tell('P',L"2 正在校验内置组件");
- if(!runtime())tell('E',L"组件缺失或无法核验，已停止。请查看安全软件记录。");
+ if(!runtime())tell('E',runtimeMessage());
  else{
   wchar_t owner[64];
   StringCchPrintfW(owner,CNT(owner),L"%llu",(unsigned long long)(UINT_PTR)window);
@@ -83,9 +83,11 @@ static void bad(const wchar_t *msg){MessageBoxW(window,msg,L"PDFVectorTrim",MB_I
 static DWORD WINAPI reviewWorker(void *unused){
  (void)unused;
  Row *j=&jobs[idx];DWORD rc=1;wchar_t args[9000];
- if(comparable(j)&&!wcschr(j->original,'"')&&!wcschr(j->out,'"')&&runtime()&&
-    SUCCEEDED(StringCchPrintfW(args,CNT(args),L"--compare \"%ls\" \"%ls\" %ls",j->original,j->out,j->hashPair)))
-  rc=runEngine(args,1);
+ if(!comparable(j)||wcschr(j->original,'"')||wcschr(j->out,'"')||
+    FAILED(StringCchPrintfW(args,CNT(args),L"--compare \"%ls\" \"%ls\" %ls",j->original,j->out,j->hashPair)))
+  tell('J',L"对比文件信息不完整或路径过长。");
+ else if(!runtime())tell('J',runtimeMessage());
+ else rc=runEngine(args,1);
  PostMessageW(window,REVIEW_FINISH,rc,0);return 0;
 }
 static void startReview(void){
@@ -99,7 +101,7 @@ static void finishReview(HWND h,int rc){
  const wchar_t *ext=wcsrchr(reviewPath,L'.'),*dir=wcsrchr(reviewPath,L'\\'),*base=wcsrchr(jobs[idx].out,L'\\');
  if(rc||!dir||!base||!ext||_wcsicmp(ext,L".html")||dir-reviewPath!=base-jobs[idx].out||
     _wcsnicmp(reviewPath,jobs[idx].out,(size_t)(dir-reviewPath))){
-  bad(reviewError[0]?reviewError:L"未能生成对比页，请检查图稿是否有变化。");return;
+  bad(reviewError[0]?reviewError:L"未能生成对比页，请检查本地组件及副本所在目录的写入权限。");return;
  }
  if((INT_PTR)ShellExecuteW(h,L"open",reviewPath,NULL,NULL,SW_SHOWNORMAL)<=32)
   bad(L"已保存网页，请在副本所在的文件夹中打开对比页。");
