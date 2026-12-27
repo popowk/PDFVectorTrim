@@ -4,6 +4,15 @@
 #include <bcrypt.h>
 #include "vtbuild.h"
 
+/* Only one processing or comparison worker can own the runtime at a time. */
+static const wchar_t *runtimeProblem;
+static int runtimeFailed(const wchar_t *message){
+ runtimeProblem=message;
+ return 0;
+}
+static const wchar_t *runtimeMessage(void){
+ return runtimeProblem?runtimeProblem:L"无法准备本地组件，已停止。请检查可用空间、目录权限和安全软件记录。";
+}
 static int normalDir(const wchar_t *path,int make){
  if(make&&!CreateDirectoryW(path,NULL)&&GetLastError()!=ERROR_ALREADY_EXISTS)return 0;
  DWORD a=GetFileAttributesW(path);
@@ -12,17 +21,27 @@ static int normalDir(const wchar_t *path,int make){
 static int fileMatches(const wchar_t *path,const BYTE *src,DWORD size){
  HANDLE f=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,
                       FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_SEQUENTIAL_SCAN,NULL);
- if(f==INVALID_HANDLE_VALUE)return 0;
+ if(f==INVALID_HANDLE_VALUE){
+  DWORD error=GetLastError();
+  if(error==ERROR_FILE_NOT_FOUND||error==ERROR_PATH_NOT_FOUND)
+   return runtimeFailed(L"本地组件缺失，已停止。请查看安全软件记录，保留已隔离的文件。");
+  return runtimeFailed(L"无法读取本地组件，已停止。请检查文件占用和访问权限。");
+ }
  BY_HANDLE_FILE_INFORMATION meta={0};int good=GetFileInformationByHandle(f,&meta)&&
   meta.nNumberOfLinks==1&&!(meta.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)&&!meta.nFileSizeHigh&&meta.nFileSizeLow==size;
  BYTE data[32768];
  for(DWORD k=0;good&&k<size;){
   DWORD n=0,want=size-k>(DWORD)sizeof(data)?(DWORD)sizeof(data):size-k;
-  good=ReadFile(f,data,want,&n,NULL)&&n==want&&!memcmp(data,src+k,want);
+  if(!ReadFile(f,data,want,&n,NULL)){
+   CloseHandle(f);
+   return runtimeFailed(L"本地组件读取失败，已停止。请检查磁盘和访问权限。");
+  }
+  good=n==want&&!memcmp(data,src+k,want);
   if(!good)break;
   k+=n;
  }
- CloseHandle(f);return good;
+ CloseHandle(f);
+ return good?1:runtimeFailed(L"本地组件与内置文件不一致，已停止。请核对版本和文件来源。");
 }
 /* The runtime is closed to additional files and links. Validate the full tree,
  * including importable Windows DLLs and Python modules outside the manifest. */
@@ -50,6 +69,7 @@ static int countFiles(const wchar_t *path,DWORD *left,int level){
  return ok&&seen;
 }
 static int payloadFiles(const wchar_t *root,int create){
+ runtimeProblem=NULL;
  HRSRC r=FindResourceW(NULL,MAKEINTRESOURCEW(320),RT_RCDATA);
  if(!r)return 0;
  DWORD size=SizeofResource(NULL,r);
@@ -83,9 +103,13 @@ static int payloadFiles(const wchar_t *root,int create){
   if(!fileMatches(full,data+cur,length))return 0;
   cur+=length;
  }
- return cur==size&&countFiles(root,&n,0)&&!n;
+ if(cur!=size)return 0;
+ if(!countFiles(root,&n,0)||n)
+  return runtimeFailed(L"本地组件目录不完整或包含额外文件，已停止。请核对安全软件记录。");
+ return 1;
 }
 static int runtime(void){
+ runtimeProblem=NULL;
  wchar_t home[MAX_PATH],base[640],stage[768];unsigned char rand[8];
  if(FAILED(SHGetFolderPathW(NULL,CSIDL_LOCAL_APPDATA,NULL,SHGFP_TYPE_CURRENT,home)))return 0;
  if(FAILED(StringCchPrintfW(base,CNT(base),L"%ls\\PDFVectorTrim",home))||!normalDir(base,1))return 0;

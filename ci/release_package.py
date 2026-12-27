@@ -8,13 +8,24 @@ import struct
 import zipfile
 import zlib
 
-CURRENT=(Path(__file__).resolve().parents[1]/'VERSION').read_text(encoding='ascii').strip()
+ROOT=Path(__file__).resolve().parents[1]
+CURRENT=(ROOT/'VERSION').read_text(encoding='ascii').strip()
 REPO='popowk/PDFVectorTrim'
 EXE='PDFVectorTrim.exe'
 ARCHIVE='PDFVectorTrim-Windows-x64.zip'
 MAX_SIZE=128*1024*1024
 CLIENT_SCRIPTS=('artwork.py','diagnostics.py','drawingml.py','engine.py','exports.py',
                 'illustrator.py','markers.py','probe.py','resources.py','review.py','run.py','vectors.py')
+
+# Reviewed independently of the runner producing the EXE. The upstream fixture
+# test recomputes this list directly from the archives pinned in runtime.lock.json.
+DEPENDENCY_COUNT=235
+DEPENDENCY_INDEX='8cce8836259e0ea757fabe7c80f088fdeaae1c0ed85d234e14bf198faa9c73b5'
+# The ZIP creator OS in an empty PowerPoint template differs across build hosts.
+TEMPLATE_DIGESTS={
+    '5d783d6684e32ea0f103429000e15a751c61b6df946b9b4b49bab82aaa2c70cd', # Windows
+    'fbf7cbe41b10ecad37b518982cbd1eed70e2513a5e5e4c2a9426d9640f7bfe26', # POSIX
+}
 
 class PackageError(ValueError):
     pass
@@ -47,8 +58,50 @@ def published_asset(doc,expected):
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
+def dependency_index(digests):
+    rows = (f'{digest}  {name}\n' for name, digest in sorted(digests.items()))
+    return sha(''.join(rows).encode('ascii'))
+
+def verify_runtime(block):
+    """Check every packaged member against inputs outside the build artifact."""
+    block = memoryview(block)
+    require(len(block) >= 8 and block[:4] == b'VTB1', '缺少内置组件清单。')
+    count, = struct.unpack_from('<I', block, 4)
+    sources = {name: ROOT/'core'/name for name in (*CLIENT_SCRIPTS, 'review.html')}
+    sources['VTracer-LICENSE.txt'] = ROOT/'docs'/'VTracer-LICENSE.txt'
+    require(count == DEPENDENCY_COUNT + len(sources) + 1, '内置组件数量异常。')
+    pos = 8
+    seen = set()
+    dependencies = {}
+    for _ in range(count):
+        require(pos + 8 <= len(block), '内置组件记录不完整。')
+        size, length = struct.unpack_from('<II', block, pos)
+        pos += 8
+        require(0 < size <= 127 and pos + size + length <= len(block), '内置组件长度异常。')
+        raw_name = bytes(block[pos:pos + size])
+        require(re.fullmatch(rb'[A-Za-z0-9._+/-]+', raw_name), '内置组件名称异常。')
+        name = raw_name.decode('ascii')
+        require(name.lower() not in seen and not {'', '.', '..'}.intersection(name.split('/')),
+                '内置组件重复或路径异常。')
+        seen.add(name.lower())
+        pos += size
+        body = block[pos:pos + length]
+        pos += length
+        if name in sources:
+            expected = sources.pop(name).read_bytes().replace(b'\r\n', b'\n')
+            require(body == expected or body == expected.replace(b'\n', b'\r\n'),
+                    '内置文件与发布源码不一致：' + name)
+        elif name == 'blank.pptx':
+            require(sha(body) in TEMPLATE_DIGESTS, '空白演示文稿模板未通过校验。')
+        else:
+            dependencies[name] = sha(body)
+    require(pos == len(block) and not sources and 'blank.pptx' in seen, '内置组件清单不完整。')
+    require(len(dependencies) == DEPENDENCY_COUNT and dependency_index(dependencies) == DEPENDENCY_INDEX,
+            '运行依赖与已核对的发布清单不一致。')
+    return count
+
 def inspect_pe(buf,version):
-    """Read only the version resource of the expected x64 GUI binary, without loading code."""
+    """Read version and runtime resources from the actual EXE without loading it."""
     why='文件类型、程序名称或版本与发布信息不匹配。'
     require(65536<=len(buf)<=MAX_SIZE and buf[:2]==b'MZ',why)
     def read(fmt,p):
@@ -64,18 +117,31 @@ def inspect_pe(buf,version):
     _,_,rva,length,base=match[0]
     require(0<base<base+length<=len(buf),why)
     def table(offset):
+        require(0<=offset<=length-16,why)
         n=sum(read('HH',base+offset+12))
         require(0<n<256 and offset+16+n*8<=length,why)
-        return dict(read('II',base+offset+16+i*8) for i in range(n))
-    node=0
-    for k in (16,1):
-        ptr=table(node).get(k,0)
-        require(ptr&0x80000000,why)
-        node=ptr&0x7fffffff
-    leaf=next(iter(table(node).values()))
-    off,n=read('II',base+leaf)
-    require(0<n<65536 and rva<=off and off-rva+n<=length,why)
-    info=buf[base+off-rva:base+off-rva+n]
+        entries=dict(read('II',base+offset+16+i*8) for i in range(n))
+        require(len(entries)==n,why)
+        return entries
+    def resource(kind,ident):
+        node=0
+        for key in (kind,ident):
+            entries=table(node)
+            if node:
+                require(len(entries)==1,why)
+            ptr=entries.get(key,0)
+            require(ptr&0x80000000,why)
+            node=ptr&0x7fffffff
+        languages=table(node)
+        require(len(languages)==1,why)
+        leaf=next(iter(languages.values()))
+        require(leaf<=length-16,why)
+        off,n=read('II',base+leaf)
+        require(n>0 and rva<=off and off-rva+n<=length,why)
+        return memoryview(buf)[base+off-rva:base+off-rva+n]
+    raw=resource(16,1)
+    require(len(raw)<65536,why)
+    info=bytes(raw)
     a,b,c=number(version)
     require(struct.pack('<6I',0xFEEF04BD,65536,(a<<16)|b,c<<16,(a<<16)|b,c<<16) in info,why)
     for key,value in [('OriginalFilename',EXE),('ProductName','PDFVectorTrim'),('ProductVersion',version)]:
@@ -83,6 +149,7 @@ def inspect_pe(buf,version):
         ix=info.find(field);require(ix>=0,why)
         start=(ix+len(field)+3)&~3
         require(info.startswith((value+'\0').encode('utf-16-le'),start),why)
+    return verify_runtime(resource(10,320))
 
 def read_package(stream,version):
     """Only the exact root-level regular EXE is permitted. No ZIP path is ever extracted."""

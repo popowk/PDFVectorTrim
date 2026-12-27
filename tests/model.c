@@ -27,6 +27,8 @@ int main(void){
  assert(hit(490,98)==PREV&&hit(572,95)==NEXT);
  idx=0;assert(hit(490,98)==NONE&&hit(581,95)==NEXT&&hit(62,350)==FOLDER);
  receive('I',L"orig.pdf");
+ receive('J',L"本地组件缺失，已停止。");
+ assert(!wcscmp(reviewError,L"本地组件缺失，已停止。")&&!jobs[idx].error[0]);
  receive('X',L"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef 123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0");
  assert(hit(300,350)==COMPARE);
  reviewBusy=1;assert(!hit(300,350)&&!hit(572,95)&&!tabNext(0));reviewBusy=0;
@@ -37,6 +39,7 @@ int main(void){
  assert(hit(490,98)==PREV&&hit(582,95)==NONE);
  showHelp=1;assert(hit(540,350)==BACK&&hit(490,98)==NONE&&tabNext(0)==BACK);
  startJob(1);receive('E',L"安装组件失败");finishJob(1);
+ assert(!reviewError[0]&&!wcscmp(jobs[0].error,L"安装组件失败"));
  assert(!showHelp&&num==1&&!jobs[0].out[0]&&jobs[0].error[0]);
  startJob(1);receive('F',L"map.pdf");receive('O',L"map-VT-copy.pdf");
  receive('K',L"copy");receive('E',L"未找到 Illustrator");finishJob(1);
