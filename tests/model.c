@@ -31,6 +31,11 @@ int main(void){
  assert(!wcscmp(reviewError,L"本地组件缺失，已停止。")&&!jobs[idx].error[0]);
  receive('X',L"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef 123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0");
  assert(hit(300,350)==COMPARE);
+ receive('W',L"副本已保存，未自动打开。");
+ assert(jobs[idx].openFailed&&hit(241,350)==OPEN_WITH&&hit(379,350)==COMPARE);
+ assert(hit(62,350)==FOLDER&&hit(520,350)==SELECT_PDF);
+ focusId=SELECT_PDF;assert(tabNext(0)==OPEN_WITH);focusId=0;
+ jobs[idx].openFailed=0;
  reviewBusy=1;assert(!hit(300,350)&&!hit(572,95)&&!tabNext(0));reviewBusy=0;
  receive('X',L"bad");assert(hit(300,350)==NONE);
  assert(!wcscmp(basenameOf(jobs[idx].out),L"volcano-VT.pdf"));

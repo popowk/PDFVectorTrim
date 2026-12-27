@@ -1,5 +1,5 @@
 """Isolated entry for the native Windows frontend. No shell expansion or COM."""
-import sys
+import sys,subprocess
 from pathlib import Path
 ROOT=Path(__file__).resolve().parent
 sys.path[:0]=[str(ROOT),str(ROOT/'pypdf.zip')]
@@ -25,7 +25,7 @@ def dispatch(argv):
     if argv and argv[0] in ('--pptx','--svg'):fmt=argv.pop(0)[2:]
     if argv[:1]==['--figures']:crop=True;argv=argv[1:]
     if not argv or len(argv)>24:line('E','请一次选择 1 至 24 个文件。');return 1
-    error=0;saved=0;opened=0;exe=None;detected=False;plain=0
+    error=0;saved=0;opened=0;exe=None;detected=False;detect_error=None;plain=0
     for item in argv:
         p=Path(item)
         line('F',p.name)
@@ -59,10 +59,20 @@ def dispatch(argv):
             if not no_open and fmt=='ai':
                 line('P','96 正在用 Illustrator 打开副本')
                 if not detected:
-                    exe=illustrator.detect();detected=True
-                if not exe:raise ValueError('未找到 Illustrator 31.x，请从文件夹打开副本。')
-                illustrator.launch(exe,files[0],p,extras=files[1:])
-                opened+=1
+                    detected=True
+                    try:
+                        exe=illustrator.detect()
+                        if not exe:detect_error='副本已保存，未选定 Illustrator 31.x。'
+                    except (OSError,ValueError) as ex:
+                        detect_error=str(ex) if isinstance(ex,ValueError) else '副本已保存，未能定位 Illustrator。'
+                try:
+                    if detect_error:raise ValueError(detect_error)
+                    illustrator.launch(exe,files[0],p,extras=files[1:])
+                    opened+=1
+                except (ValueError,OSError,subprocess.SubprocessError) as ex:
+                    # The saved document is usable even though the requested launch failed.
+                    error+=1
+                    line('W',str(ex) if isinstance(ex,ValueError) else '副本已保存，Illustrator 启动失败。')
             line('P','100 已保存独立副本')
         except (engine.Invalid,ValueError,FileNotFoundError) as ex:
             error+=1;line('E',str(ex)[:195])

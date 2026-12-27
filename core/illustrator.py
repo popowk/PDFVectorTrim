@@ -4,10 +4,11 @@ import ctypes as c, os, re, subprocess
 from contextlib import contextmanager, ExitStack
 from ctypes import wintypes as w
 from pathlib import Path
-from publisher import locked_file, verified_signer
+from publisher import locked_file, verified_signer, TrustFailure
 
 ADOBE_ORGANIZATIONS = frozenset(('Adobe Inc.', 'Adobe Systems Incorporated'))
-VERIFY_ERROR = '副本已保存。无法验证 Illustrator 的本地路径或 Adobe 签名，已停止自动打开。'
+VERIFY_ERROR = '副本已保存，无法确认 Illustrator 的 Adobe 签名。'
+PATH_ERROR = '副本已保存，无法确认 Illustrator 的本机路径或访问权限。'
 
 
 class UnverifiedProgram(ValueError):
@@ -17,19 +18,44 @@ class UnverifiedProgram(ValueError):
 @contextmanager
 def checked_program(path):
     if not path.is_absolute() or path.name.lower() != 'illustrator.exe':
-        raise UnverifiedProgram(VERIFY_ERROR)
+        raise UnverifiedProgram(PATH_ERROR)
     with ExitStack() as files:
         try:
             handle = files.enter_context(locked_file(path))
-            v = version(path)
-            trusted = v[:1] == (31,) and verified_signer(path, handle) in ADOBE_ORGANIZATIONS
         except (AttributeError, OSError, ValueError, c.ArgumentError) as ex:
-            raise UnverifiedProgram(VERIFY_ERROR) from ex
+            raise UnverifiedProgram(PATH_ERROR) from ex
+        try:
+            v = version(path)
+        except (AttributeError, OSError, ValueError, c.ArgumentError):
+            v = ()
+        if not v:
+            raise UnverifiedProgram('副本已保存，无法读取 Illustrator 版本。')
         if v[:1] != (31,):
-            raise ValueError('副本已保存。请使用 Illustrator 31.x。')
-        if not trusted:
+            raise ValueError('副本已保存，请使用 Illustrator 31.x。')
+        try:
+            signer = verified_signer(path, handle)
+        except TrustFailure as ex:
+            raise UnverifiedProgram('副本已保存，Illustrator '+str(ex)) from ex
+        except (AttributeError, OSError, ValueError, c.ArgumentError) as ex:
+            raise UnverifiedProgram('副本已保存，Windows 签名验证服务不可用。') from ex
+        if not signer or signer not in ADOBE_ORGANIZATIONS:
             raise UnverifiedProgram(VERIFY_ERROR)
         yield v
+
+
+def local_program(path):
+    """Expand short install paths before checking and launching that exact local file."""
+    if not path.is_absolute() or path.name.lower() != 'illustrator.exe':
+        raise UnverifiedProgram(PATH_ERROR)
+    if os.name == 'nt' and (len(path.drive) != 2 or path.drive[1:] != ':'):
+        raise UnverifiedProgram(PATH_ERROR)
+    try:
+        actual = path.resolve(strict=True)
+    except (OSError, ValueError, RuntimeError) as ex:
+        raise UnverifiedProgram(PATH_ERROR) from ex
+    if actual.name.lower() != 'illustrator.exe' or (os.name == 'nt' and len(actual.drive) != 2):
+        raise UnverifiedProgram(PATH_ERROR)
+    return actual
 
 def exe_in(command):
     m=re.match(r'(?i)^\s*"?(.+?[\\/]illustrator\.exe)(?:"|,|\s|$)',str(command))
@@ -55,7 +81,7 @@ def running():
         finally:k.CloseHandle(h)
 
 def version(path):
-    dll=c.WinDLL('version')
+    dll=c.WinDLL('version.dll',winmode=0x800)
     dll.GetFileVersionInfoSizeW.argtypes=[w.LPCWSTR,c.POINTER(w.DWORD)]
     dll.GetFileVersionInfoW.argtypes=[w.LPCWSTR,w.DWORD,w.DWORD,c.c_void_p]
     dll.VerQueryValueW.argtypes=[c.c_void_p,w.LPCWSTR,c.POINTER(c.c_void_p),c.POINTER(w.UINT)]
@@ -132,28 +158,34 @@ def detect():
     return find_installation()
 
 def find_installation():
-    opts=[];seen=set();unverified=False
+    opts=[];seen=set();failure=None;inaccessible=False
     for source in (running,registered,standard):
         try:
             for cmd in source():
                 path=exe_in(cmd)
-                if not path or path.lower() in seen:continue
-                seen.add(path.lower())
-                p=Path(path)
-                if not p.is_absolute() or path.startswith('\\\\') or not p.is_file():continue
+                if not path:continue
                 try:
+                    p=local_program(Path(path))
+                    if p in seen:continue
+                    seen.add(p)
                     with checked_program(p) as v:
                         opts.append((rank(v,source==running),p))
-                except UnverifiedProgram:
-                    unverified=True
-                except ValueError:
+                except UnverifiedProgram as ex:
+                    if str(ex)==PATH_ERROR:
+                        if isinstance(ex.__cause__, PermissionError):inaccessible=True
+                    elif failure is None:
+                        failure=str(ex)
+                    continue
+                except (ValueError,OSError):
                     continue
         except (AttributeError,ValueError,TypeError,OSError):continue
     if opts:return max(opts,key=lambda z:z[0])[1]
-    if unverified:raise UnverifiedProgram(VERIFY_ERROR)
+    if failure:raise UnverifiedProgram(failure)
     loc=choice()
     if loc:
-        with checked_program(Path(loc)):return Path(loc)
+        p=local_program(Path(loc))
+        with checked_program(p):return p
+    if inaccessible:raise UnverifiedProgram(PATH_ERROR)
     return None
 
 def launch(exe,target,source,invoke=subprocess.Popen,extras=()):

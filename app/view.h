@@ -185,10 +185,13 @@ static void result(void){
   rr(265,246,153,3,1.5f,TONE(0x303139,0xe4e5ed),0,0);
   rr(265,246,j->ratio<196?3:153*(j->ratio/10000.f),3,1.5f,copy?TONE(0x595a66,0x84889b):TONE(0x9d93ff,0x695add),0,0);
   label(j->desc,26,287,573,13.3f,450,HIGH);
-  const wchar_t *note=hot(COMPARE)?L"在副本旁保存本地 HTML，内含原稿和副本的页面预览。":err?j->error:j->hint;
+  const wchar_t *note=hot(OPEN_WITH)?L"用 Windows 选择应用打开当前副本。多图导出时打开第一份。":hot(COMPARE)?L"在副本旁保存本地 HTML，内含原稿和副本的页面预览。":err?j->error:j->hint;
   label(note,26,309,573,12.4f,400,err?AMBER:LOW);
   action(FOLDER,24,330,148,L"打开文件夹",1);
-  if(comparable(j))action(COMPARE,226,330,172,reviewBusy?L"正在生成对比页":L"对比原稿",0);
+  if(j->openFailed){
+   action(OPEN_WITH,178,330,126,L"打开方式…",0);
+   if(comparable(j))action(COMPARE,315,330,130,reviewBusy?L"生成中…":L"对比原稿",0);
+  }else if(comparable(j))action(COMPARE,226,330,172,reviewBusy?L"正在生成对比页":L"对比原稿",0);
   else center(basenameOf(j->out),181,349,265,12.4f,450,LOW);
  }else{
   rr(24.5f,157.5f,575,143,10,BOARD,TONE(0x34353b,0xe0e1ec),1);

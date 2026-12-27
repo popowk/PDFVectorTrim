@@ -19,6 +19,23 @@ class _TrustData(c.Structure):
                 ('settings', c.c_void_p)]
 
 
+class _SignatureSettings(c.Structure):
+    _fields_ = [('size', w.DWORD), ('index', w.DWORD), ('flags', w.DWORD),
+                ('secondary', w.DWORD), ('verified', w.DWORD), ('policy', c.c_void_p)]
+
+
+class TrustFailure(ValueError):
+    def __init__(self, status):
+        value = status & 0xffffffff
+        reason = {
+            0x800B0100: '未找到有效签名', 0x80096010: '签名与程序内容不符',
+            0x800B0101: '证书已过期', 0x800B0109: '根证书不受信任',
+            0x800B010A: '本机证书链不完整', 0x800B010C: '证书已被吊销',
+            0x800B0111: '证书已被阻止', 0x80092013: '无法确认吊销状态',
+        }.get(value, 'Windows 签名验证失败')
+        super().__init__(f'{reason}（0x{value:08X}）')
+
+
 class _ProviderCert(c.Structure):
     # Only the documented prefix of CRYPT_PROVIDER_CERT is accessed.
     _fields_ = [('size', w.DWORD), ('certificate', c.c_void_p)]
@@ -67,20 +84,41 @@ def verified_signer(path, handle):
     verify = _function(trust, 'WinVerifyTrust', w.LONG, w.HWND, c.c_void_p, c.POINTER(_TrustData))
     action = (c.c_ubyte * 16).from_buffer_copy(UUID('00aac56b-cd44-11d0-8cc2-00c04fc295ee').bytes_le)
     subject = _FileInfo(c.sizeof(_FileInfo), str(path), handle, None)
-    data = _TrustData()
-    data.size = c.sizeof(data)
-    data.ui = 2  # WTD_UI_NONE
-    data.kind = 1  # WTD_CHOICE_FILE
-    data.file = c.pointer(subject)
-    data.action = 1  # WTD_STATEACTION_VERIFY
-    data.flags = 0x1000 | 0x2000  # WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_DISABLE_MD2_MD4
-    try:
-        if verify(-1, c.byref(action), c.byref(data)) != 0 or not data.state:
-            return None
-        return _organization(trust, data.state)
-    finally:
-        data.action = 2  # WTD_STATEACTION_CLOSE
-        verify(-1, c.byref(action), c.byref(data))
+    def verify_one(index):
+        # Index 0 verifies the primary signature and obtains the secondary count.
+        # Each alternative must pass WinVerifyTrust in its own provider state.
+        settings = _SignatureSettings(c.sizeof(_SignatureSettings), index, 1 if index else 3, 0, 0, None)
+        data = _TrustData()
+        data.size = c.sizeof(data)
+        data.ui = 2  # WTD_UI_NONE
+        data.kind = 1  # WTD_CHOICE_FILE
+        data.file = c.pointer(subject)
+        data.action = 1  # WTD_STATEACTION_VERIFY
+        data.flags = 0x1000 | 0x2000  # WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_DISABLE_MD2_MD4
+        data.settings = c.addressof(settings)
+        try:
+            result = verify(-1, c.byref(action), c.byref(data))
+            org = None
+            if result == 0 and data.state and settings.verified == index:
+                org = _organization(trust, data.state)
+            return result & 0xffffffff, org, settings.secondary
+        finally:
+            data.action = 2  # WTD_STATEACTION_CLOSE
+            verify(-1, c.byref(action), c.byref(data))
+
+    status, org, count = verify_one(0)
+    if status == 0:
+        return org
+    # Permit a separately trusted signature if the primary is
+    # expired or its chain could not be built. Never retry a bad digest or revocation.
+    if status in (0x800B0101, 0x800B0109, 0x800B010A):
+        for index in range(1, min(4, count) + 1):
+            result, org, _ = verify_one(index)
+            if result == 0 and org:
+                return org
+    if status & 0x80000000:
+        raise TrustFailure(status)
+    return None
 
 
 @contextmanager
