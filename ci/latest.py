@@ -56,10 +56,21 @@ def file_info(folder, tag, commit, digest, data):
             f"EXE MD5（仅用于比对隔离日志）  {legacy}\n")
 
 
-def release_notes(info):
+def release_template():
     template = (ROOT/'RELEASE.md').read_text(encoding='utf-8').rstrip()
     if not template.startswith(f"## PDFVectorTrim {CURRENT} "):
         raise ValueError("Release notes do not match VERSION")
+    return template
+
+
+def zip_declared(template):
+    """A version bump alone must never distribute an unrequested ZIP."""
+    prefix = f'https://github.com/{REPO}/releases/download/v{CURRENT}/'
+    return all(f']({prefix}{name})' in template for name in (ARCHIVE, CHECKSUMS))
+
+
+def release_notes(info):
+    template = release_template()
     return template + "\n\n### 文件校验\n\n" + (
         "校验值用于核对文件是否与发布记录一致，不能证明文件安全。\n\n"
         "```text\n" + info + "```\n")
@@ -97,6 +108,15 @@ def recheck(current, fresh, expected, info):
 def main():
     if os.environ.get('GITHUB_REPOSITORY')!=REPO or os.environ.get('GITHUB_REF')!='refs/heads/main':
         raise RuntimeError('Only run on the canonical main branch')
+    distribute = zip_declared(release_template())
+    if sys.argv[1:] == ['--plan']:
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+            print(f'zip_release={str(distribute).lower()}', file=output)
+        if not distribute:
+            print('No public ZIP declared for this version. No release or cleanup.')
+        return
+    if not distribute:
+        raise RuntimeError('This version does not declare a public ZIP')
     if sys.argv[1:]==["--preflight"]:
         return preflight()
     api=f'repos/{REPO}/releases'

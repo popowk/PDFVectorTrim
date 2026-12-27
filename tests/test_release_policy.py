@@ -5,6 +5,26 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'ci'))
 import latest,merge
 
 class ReleasePolicy(unittest.TestCase):
+    def test_zip_requires_both_current_release_links(self):
+        prefix=f'https://github.com/{latest.REPO}/releases/download/v{latest.CURRENT}/'
+        package=f'[ZIP]({prefix}{latest.ARCHIVE})'
+        sums=f'[SHA-256]({prefix}{latest.CHECKSUMS})'
+        self.assertTrue(latest.zip_declared(package+' '+sums))
+        for text in ('',package,sums,package+package,package+sums.replace(prefix,'other/'),
+                     (package+sums).replace('github.com','example.invalid'),
+                     (package+sums).replace(latest.CURRENT,'0.0.0')):
+            self.assertFalse(latest.zip_declared(text))
+
+    def test_undeclared_zip_blocks_preflight_and_cleanup(self):
+        env={'GITHUB_REPOSITORY':latest.REPO,'GITHUB_REF':'refs/heads/main'}
+        with patch.dict(latest.os.environ,env),patch.object(latest,'release_template',return_value='No downloads'), \
+             patch.object(latest,'gh') as gh,patch.object(latest,'preflight') as prepare:
+            for args in ([],['--preflight']):
+                with patch.object(sys,'argv',['latest.py',*args]):
+                    self.assertRaisesRegex(RuntimeError,'does not declare',latest.main)
+            prepare.assert_not_called()
+            gh.assert_not_called()
+
     def test_require_exact_scan_pair(self):
         pair=('1'*64,'2'*64)
         with patch.dict(latest.os.environ, {'SCANNED_ZIP_SHA':pair[0],'SCANNED_EXE_SHA':pair[1]}):
