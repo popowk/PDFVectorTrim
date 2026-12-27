@@ -5,6 +5,21 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'ci'))
 import latest,merge
 
 class ReleasePolicy(unittest.TestCase):
+    def test_require_exact_scan_pair(self):
+        pair=('1'*64,'2'*64)
+        with patch.dict(latest.os.environ, {'SCANNED_ZIP_SHA':pair[0],'SCANNED_EXE_SHA':pair[1]}):
+            latest.check_scanned(pair)
+            for changed in [(pair[0],'0'*64),('0'*64,pair[1]),pair[::-1]]:
+                self.assertRaises(ValueError,latest.check_scanned,changed)
+            del latest.os.environ['SCANNED_EXE_SHA']
+            self.assertRaises(ValueError,latest.check_scanned,pair)
+
+    def test_wrong_source_stops_release_review(self):
+        with patch.object(latest,'verify') as verify:
+            self.assertRaises(ValueError,latest.review_info,None,
+                              {'target_commitish':'b'*40},'v1.0.6','a'*40)
+            verify.assert_not_called()
+
     def test_numeric_latest_and_drafts(self):
         items=[dict(tag_name=t,draft=False) for t in ['v1.0.9','v1.0.10','v0.9.1','reference']]
         items.append(dict(tag_name='v1.1.0',draft=True))
