@@ -197,14 +197,16 @@ def download(release,target,fetch=request,report=progress):
     exe_sha=sha(data)
     out=tempfile.NamedTemporaryFile(dir=target.parent,prefix='.PDFVectorTrim-',suffix='.exe',delete=False)
     tmp=Path(out.name)
+    identity=None
     try:
         with out:
+            identity=os.fstat(out.fileno())
             out.write(data)
             out.flush();os.fsync(out.fileno())
-        require(not tmp.is_symlink() and sha(tmp.read_bytes())==exe_sha,'解压后的程序校验失败。')
+        checked_bytes(tmp,exe_sha,identity)
         return tmp,exe_sha
     except BaseException:
-        tmp.unlink(missing_ok=True)
+        cleanup_owned(tmp,identity)
         raise
 
 def local_executable(name):
@@ -241,13 +243,13 @@ def parent():
     try:
         require(k.QueryFullProcessImageNameW(h,0,path,ctypes.byref(length)))
         target=local_executable(path.value)
-        inspect_pe(target.read_bytes(),CURRENT)
+        inspect_pe(checked_bytes(target),CURRENT)
     except BaseException:
         k.CloseHandle(h)
         raise
     def wait():
-        try:return k.WaitForSingleObject(h,20000)==0
-        finally:k.CloseHandle(h)
+        return k.WaitForSingleObject(h,20000)==0
+    wait.close=lambda:k.CloseHandle(h)
     return target,wait
 
 def self_test(path):
@@ -265,79 +267,106 @@ def restart(target):
     except subprocess.TimeoutExpired:return
     raise UpdateError('应用提前退出。')
 
-def replace_retry(src,dst):
-    for i in range(25):
-        try:
-            os.replace(src,dst)
-            return
-        except PermissionError:
-            if i==24:raise
-            time.sleep(.2)
-
 def backup_original(target,old):
     with tempfile.NamedTemporaryFile(dir=target.parent,prefix=target.stem+'-v'+CURRENT+'-',suffix='.bak',delete=False) as f:
         backup=Path(f.name)
+        identity=os.fstat(f.fileno())
         f.write(old);f.flush();os.fsync(f.fileno())
-    require(sha(backup.read_bytes())==sha(old),'未能校验备份。')
+    checked_bytes(backup,sha(old),identity)
     return backup
 
-def swap(target,staged,backup,prior,next_sha,test=self_test,launch=restart):
-    """All paths in one directory. On failure restore only our own replacement."""
-    require(target.parent==staged.parent==backup.parent and len({target,staged,backup})==3)
-    require(not any(p.is_symlink() for p in (target,staged,backup)))
-    require(sha(target.read_bytes())==prior==sha(backup.read_bytes()),'原程序已变化，未执行替换。')
-    require(sha(staged.read_bytes())==next_sha,'下载后文件有变化，未执行替换。')
-    try:
-        replace_retry(staged,target)
-        require(sha(target.read_bytes())==next_sha,'替换文件校验失败。')
-        test(target)
-        launch(target)
-    except Exception as e:
-        if target.exists() and sha(target.read_bytes())==next_sha and sha(backup.read_bytes())==prior:
-            replace_retry(backup,target)
-        if target.exists() and sha(target.read_bytes())==prior:
-            launch(target)
-            raise UpdateError('更新失败，已保留并重新打开原版本。') from e
-        raise UpdateError('程序状态发生变化，请检查同目录下的 .bak 备份。') from e
+def regular_file(path):
+    info=path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink==1 and
+            not (getattr(info,'st_file_attributes',0)&stat.FILE_ATTRIBUTE_REPARSE_POINT)
+            and info.st_size<=MAX_SIZE,'文件属性异常，已停止更新。')
+    return info
 
-def check_staged(staged,digest):
+
+def cleanup_owned(path,identity):
+    if identity is None:return
     try:
-        info=staged.lstat()
-        require(stat.S_ISREG(info.st_mode) and info.st_nlink==1 and
-                not (getattr(info,'st_file_attributes',0)&stat.FILE_ATTRIBUTE_REPARSE_POINT)
-                and info.st_size<=MAX_SIZE,'新版文件属性异常，已停止更新。')
-        data=staged.read_bytes()
-        require(sha(data)==digest,'安全检查期间文件内容改变，已停止更新。')
+        if os.path.samestat(identity,regular_file(path)):
+            path.unlink()
+    except (OSError,UpdateError):
+        pass  # Never remove a quarantined or unexpected replacement.
+
+
+def checked_bytes(path,digest=None,identity=None):
+    """Recheck the file identity and content across approval, handoff and rollback."""
+    try:
+        before=regular_file(path)
+        if identity is not None:
+            require(os.path.samestat(identity,before),'文件已被替换，已停止更新。')
+        with path.open('rb') as stream:
+            require(os.path.samestat(before,os.fstat(stream.fileno())),'文件已变化，已停止更新。')
+            data=stream.read(MAX_SIZE+1)
+        require(len(data)==before.st_size and os.path.samestat(before,regular_file(path))
+                and (digest is None or sha(data)==digest),'文件校验失败，已停止更新。')
         return data
     except OSError as exc:
-        raise UpdateError('新版已移除或无法访问，已停止。请查看防护记录。') from exc
+        raise UpdateError('文件已移除或无法访问，请查看防护记录。') from exc
+
+
+def swap(target,staged,backup,prior,next_sha,test=self_test,launch=restart,*,identities=None):
+    require(target.parent==staged.parent==backup.parent and len({target,staged,backup})==3)
+    original,candidate,saved=identities or tuple(regular_file(p) for p in (target,staged,backup))
+    checked_bytes(backup,prior,saved)
+    checked_bytes(staged,next_sha,candidate)
+    checked_bytes(target,prior,original)
+    # An access denial or sharing violation must stop the transaction immediately.
+    os.replace(staged,target)
+    try:
+        checked_bytes(target,next_sha,candidate)
+        test(target)
+        checked_bytes(target,next_sha,candidate)
+        launch(target)
+    except Exception as exc:
+        # Do not recreate a quarantined file or overwrite an unrelated replacement.
+        checked_bytes(backup,prior,saved)
+        checked_bytes(target,next_sha,candidate)
+        os.replace(backup,target)
+        checked_bytes(target,prior,saved)
+        raise UpdateError('更新失败，已恢复原程序，未自动启动。') from exc
+
 
 def install(release):
     target,wait=parent()
-    old=target.read_bytes();inspect_pe(old,CURRENT)
-    staged,exe_sha=download(release,target)
-    handed=False;backup=None
+    handed=False
+    staged=candidate=None
     try:
-        # Never execute a candidate until Windows has had the opportunity to
-        # scan, label, or quarantine it. Check the bytes again after the OS call.
-        candidate=check_staged(staged,exe_sha)
-        try:winsafety.approve(staged,release.url,candidate,progress)
+        original=regular_file(target)
+        old=checked_bytes(target,identity=original)
+        inspect_pe(old,CURRENT)
+        prior=sha(old)
+        staged,exe_sha=download(release,target)
+        try:candidate=regular_file(staged)
+        except OSError as exc:raise UpdateError('新版文件无法访问，已停止更新。') from exc
+        data=checked_bytes(staged,exe_sha,candidate)
+        try:winsafety.approve(staged,release.url,data,progress)
         except winsafety.SecurityError as exc:raise UpdateError(str(exc)) from exc
-        del candidate
-        check_staged(staged,exe_sha)
+        del data
+        checked_bytes(staged,exe_sha,candidate)
         progress('t','正在检查新版能否正常启动')
         self_test(staged)
-        check_staged(staged,exe_sha)
+        checked_bytes(staged,exe_sha,candidate)
+        checked_bytes(target,prior,original)
         backup=backup_original(target,old)
+        saved=regular_file(backup)
+        checked_bytes(backup,prior,saved)
         progress('z','正在替换并重启')
         handed=True
         require(wait(),'旧版仍在运行，未替换文件。')
-        swap(target,staged,backup,sha(old),exe_sha)
-    except Exception:
+        swap(target,staged,backup,prior,exe_sha,identities=(original,candidate,saved))
+    except Exception as exc:
         if not handed:raise
-        ctypes.WinDLL('user32').MessageBoxW(None,'未能完成更新。请检查原程序或同目录下的 .bak 备份。','PDFVectorTrim',0x30)
+        msg=str(exc) if isinstance(exc,UpdateError) else '更新已停止。请检查防护记录和程序目录。'
+        ctypes.WinDLL('user32').MessageBoxW(None,msg,'PDFVectorTrim',0x30)
     finally:
-        staged.unlink(missing_ok=True)
+        close=getattr(wait,'close',None)
+        if close:close()
+        cleanup_owned(staged,candidate)
+
 
 def main(args):
     try:

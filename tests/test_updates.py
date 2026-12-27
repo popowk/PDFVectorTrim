@@ -69,12 +69,53 @@ class Updates(unittest.TestCase):
         called=[]
         self.assertRaises(u.UpdateError,self.swap,backup,fail,lambda p:called.append(p.read_bytes()))
         self.assertEqual(self.target.read_bytes(),b'old')
-        self.assertEqual(called,[b'old'])
+        self.assertEqual(called,[])
+    def test_permission_denied_no_retry_or_restart(self):
+        backup=u.backup_original(self.target,b'old')
+        with mock.patch.object(u.os,'replace',side_effect=PermissionError()) as replace:
+            launch=mock.Mock()
+            self.assertRaises(PermissionError,self.swap,backup,None,launch)
+            replace.assert_called_once()
+            launch.assert_not_called()
+        self.assertEqual(self.target.read_bytes(),b'old')
+    def test_quarantine_after_swap_does_not_recreate_or_launch(self):
+        backup=u.backup_original(self.target,b'old')
+        launch=mock.Mock()
+        self.assertRaises(u.UpdateError,self.swap,backup,lambda p:p.unlink(),launch)
+        launch.assert_not_called()
+        self.assertFalse(self.target.exists())
+        self.assertEqual(backup.read_bytes(),b'old')
+    def test_replaced_file_after_test_is_neither_run_nor_overwritten(self):
+        backup=u.backup_original(self.target,b'old')
+        other=self.tmp/'unrelated.exe'
+        other.write_bytes(b'new')
+        launch=mock.Mock()
+        self.assertRaises(u.UpdateError,self.swap,backup,lambda p:other.replace(p),launch)
+        launch.assert_not_called()
+        self.assertEqual(self.target.read_bytes(),b'new')
+        self.assertEqual(backup.read_bytes(),b'old')
+    def test_modified_backup_cannot_be_restored(self):
+        backup=u.backup_original(self.target,b'old')
+        def fail(p):
+            backup.write_bytes(b'changed')
+            raise RuntimeError()
+        launch=mock.Mock()
+        self.assertRaises(u.UpdateError,self.swap,backup,fail,launch)
+        launch.assert_not_called()
+        self.assertEqual(self.target.read_bytes(),b'new')
     def test_cannot_overwrite_unrelated_change(self):
         backup=u.backup_original(self.target,b'old')
         self.target.write_bytes(b'another version')
         self.assertRaises(u.UpdateError,self.swap,backup,None,None)
         self.assertEqual(self.target.read_bytes(),b'another version')
+    def test_cleanup_preserves_unrelated_file(self):
+        identity=self.stage.stat()
+        other=self.tmp/'other'
+        other.write_bytes(b'unrelated')
+        other.replace(self.stage)
+        u.cleanup_owned(self.stage,identity)
+        self.assertEqual(self.stage.read_bytes(),b'unrelated')
+
     def test_bad_replacement(self):
         backup=u.backup_original(self.target,b'old')
         self.stage.write_bytes(b'changed during handoff')
