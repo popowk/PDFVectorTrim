@@ -13,9 +13,10 @@ CURRENT=(ROOT/'VERSION').read_text(encoding='ascii').strip()
 REPO='popowk/PDFVectorTrim'
 EXE='PDFVectorTrim.exe'
 ARCHIVE='PDFVectorTrim-Windows-x64.zip'
+CHECKSUMS='SHA256SUMS.txt'
 MAX_SIZE=128*1024*1024
 CLIENT_SCRIPTS=('artwork.py','diagnostics.py','drawingml.py','engine.py','exports.py',
-                'illustrator.py','markers.py','probe.py','resources.py','review.py','run.py','vectors.py')
+                'illustrator.py','markers.py','probe.py','publisher.py','resources.py','review.py','run.py','vectors.py')
 
 # Reviewed independently of the runner producing the EXE. The upstream fixture
 # test recomputes this list directly from the archives pinned in runtime.lock.json.
@@ -39,21 +40,26 @@ def number(text):
     require(max(t)<=65535)
     return t
 
-def published_asset(doc,expected):
-    """Check the one stable tag being published. No client-side version negotiation."""
+def published_assets(doc,expected):
+    """Only the two declared attachments may be on the verified release."""
     require(isinstance(doc,dict) and doc.get('draft') is False and doc.get('prerelease') is False)
     require(doc.get('tag_name')==expected=='v'+CURRENT and number(CURRENT)!=(0,0,0),'Unexpected package version')
     assets=doc.get('assets')
-    require(isinstance(assets,list))
-    matches=[a for a in assets if isinstance(a,dict) and a.get('name')==ARCHIVE]
-    require(len(matches)==1 and matches[0].get('state')=='uploaded','正式版缺少唯一的 Windows ZIP 包。')
-    asset=matches[0]
-    url=f'https://github.com/{REPO}/releases/download/{expected}/{ARCHIVE}'
-    require(asset.get('browser_download_url')==url,'下载地址与指定仓库不符。')
-    sha=asset.get('digest');size=asset.get('size')
-    require(isinstance(sha,str) and re.fullmatch(r'sha256:[0-9a-f]{64}',sha),'GitHub 未提供有效的 SHA-256，已停止发布。')
-    require(type(size) is int and 65536<=size<=MAX_SIZE,'发布文件大小异常。')
-    return size,sha[7:]
+    limits={ARCHIVE:(65536,MAX_SIZE), CHECKSUMS:(1,512)}
+    require(isinstance(assets,list) and len(assets)==len(limits),'正式版附件数量异常。')
+    verified={}
+    for asset in assets:
+        require(isinstance(asset,dict) and asset.get('state')=='uploaded','发布附件未就绪。')
+        name=asset.get('name')
+        require(isinstance(name,str) and name in limits and name not in verified,'附件重复或未经声明。')
+        url=f'https://github.com/{REPO}/releases/download/{expected}/{name}'
+        require(asset.get('browser_download_url')==url,'下载地址与指定仓库不符。')
+        digest=asset.get('digest');size=asset.get('size')
+        require(isinstance(digest,str) and re.fullmatch(r'sha256:[0-9a-f]{64}',digest),'GitHub 未提供有效的 SHA-256。')
+        low,high=limits[name]
+        require(type(size) is int and low<=size<=high,'发布文件大小异常。')
+        verified[name]=(size,digest[7:])
+    return verified
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
@@ -182,7 +188,7 @@ def read_package(stream,version):
     inspect_pe(data,version)
     return data
 
-def verify_package(folder,digest,size=None):
+def verify_package(folder,digest,size=None,*,manifest=None):
     """Use the same checked ZIP and binary bytes for staging, publishing and review."""
     package=Path(folder)/ARCHIVE
     with package.open('rb') as stream:
@@ -191,7 +197,11 @@ def verify_package(folder,digest,size=None):
                 or hashlib.file_digest(stream,'sha256').hexdigest()!=digest):
             raise ValueError('ZIP digest or size mismatch')
         binary=read_package(stream,CURRENT)
-    sums=(Path(folder)/'SHA256SUMS.txt').read_text(encoding='ascii').splitlines()
-    if sums!=[digest+'  '+ARCHIVE,sha(binary)+'  '+EXE]:
+    with (Path(folder)/CHECKSUMS).open('rb') as stream:
+        raw=stream.read(513)
+    if manifest is not None and (len(raw),sha(raw))!=manifest:
+        raise ValueError('Published checksum file digest or size mismatch')
+    expected=f'{digest}  {ARCHIVE}\n{sha(binary)}  {EXE}\n'.encode('ascii')
+    if raw not in (expected,expected.replace(b'\n',b'\r\n')):
         raise ValueError('Release checksums do not match')
     return binary

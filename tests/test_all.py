@@ -126,12 +126,29 @@ class Tests(unittest.TestCase):
     def test_launch_never_original(self):
         p=sample(self.p);r=engine.process(p,parallel=False)
         exe=self.dir/'Illustrator.exe';op=mock.Mock();op.return_value.wait.return_value=0
-        illustrator.launch(exe,r.output,p,op)
+        with mock.patch.object(illustrator,'checked_program') as checked:
+            illustrator.launch(exe,r.output,p,op)
+            checked.assert_called_once_with(exe)
         self.assertEqual(op.call_args.args[0],[str(exe),str(r.output.resolve())])
         self.assertFalse(op.call_args.kwargs['shell'])
         with self.assertRaises(ValueError):illustrator.launch(exe,p,p,op)
         with self.assertRaises(ValueError):illustrator.launch(self.dir/'other.exe',r.output,p,op)
         op.assert_called_once()
+    def test_unverified_program_preserves_saved_copy(self):
+        import run
+        src=sample(self.p)
+        original=src.read_bytes()
+        records=[]
+        with mock.patch.object(run,'line',side_effect=lambda k,v:records.append((k,v))), \
+             mock.patch.object(illustrator,'detect',side_effect=illustrator.UnverifiedProgram(illustrator.VERIFY_ERROR)), \
+             mock.patch.object(illustrator,'launch') as launch:
+            self.assertEqual(run.dispatch([str(src)]),1)
+            launch.assert_not_called()
+        dest=Path(dict(records)['O'])
+        self.assertTrue(dest.is_file())
+        self.assertFalse(dest.samefile(src))
+        self.assertIn(('E',illustrator.VERIFY_ERROR),records)
+        self.assertEqual(original,src.read_bytes())
     def test_cli(self):
         p=sample(self.p);f=self.dir/'另 一份.PDF';shutil.copyfile(p,f)
         child=subprocess.run([sys.executable,'-I','-B','-u',str(root/'core/run.py'),'--no-open',str(p),str(f)],capture_output=True)

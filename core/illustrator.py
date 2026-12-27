@@ -1,8 +1,35 @@
 """Locate Illustrator without COM, registry writes or a PDF file association."""
 from __future__ import annotations
 import ctypes as c, os, re, subprocess
+from contextlib import contextmanager, ExitStack
 from ctypes import wintypes as w
 from pathlib import Path
+from publisher import locked_file, verified_signer
+
+ADOBE_ORGANIZATIONS = frozenset(('Adobe Inc.', 'Adobe Systems Incorporated'))
+VERIFY_ERROR = '副本已保存。无法验证 Illustrator 的本地路径或 Adobe 签名，已停止自动打开。'
+
+
+class UnverifiedProgram(ValueError):
+    pass
+
+
+@contextmanager
+def checked_program(path):
+    if not path.is_absolute() or path.name.lower() != 'illustrator.exe':
+        raise UnverifiedProgram(VERIFY_ERROR)
+    with ExitStack() as files:
+        try:
+            handle = files.enter_context(locked_file(path))
+            v = version(path)
+            trusted = v[:1] == (31,) and verified_signer(path, handle) in ADOBE_ORGANIZATIONS
+        except (AttributeError, OSError, ValueError, c.ArgumentError) as ex:
+            raise UnverifiedProgram(VERIFY_ERROR) from ex
+        if v[:1] != (31,):
+            raise ValueError('副本已保存。请使用 Illustrator 31.x。')
+        if not trusted:
+            raise UnverifiedProgram(VERIFY_ERROR)
+        yield v
 
 def exe_in(command):
     m=re.match(r'(?i)^\s*"?(.+?[\\/]illustrator\.exe)(?:"|,|\s|$)',str(command))
@@ -102,7 +129,10 @@ def rank(v,active):
 
 def detect():
     if os.name!='nt':return None
-    opts=[];seen=set()
+    return find_installation()
+
+def find_installation():
+    opts=[];seen=set();unverified=False
     for source in (running,registered,standard):
         try:
             for cmd in source():
@@ -111,12 +141,19 @@ def detect():
                 seen.add(path.lower())
                 p=Path(path)
                 if not p.is_absolute() or path.startswith('\\\\') or not p.is_file():continue
-                v=version(p)
-                if v and v[0]==31:opts.append((rank(v,source==running),p))
+                try:
+                    with checked_program(p) as v:
+                        opts.append((rank(v,source==running),p))
+                except UnverifiedProgram:
+                    unverified=True
+                except ValueError:
+                    continue
         except (AttributeError,ValueError,TypeError,OSError):continue
     if opts:return max(opts,key=lambda z:z[0])[1]
+    if unverified:raise UnverifiedProgram(VERIFY_ERROR)
     loc=choice()
-    if loc and Path(loc).name.lower()=='illustrator.exe' and version(loc)[:1]==(31,):return Path(loc)
+    if loc:
+        with checked_program(Path(loc)):return Path(loc)
     return None
 
 def launch(exe,target,source,invoke=subprocess.Popen,extras=()):
@@ -127,8 +164,11 @@ def launch(exe,target,source,invoke=subprocess.Popen,extras=()):
         raise ValueError('需要独立的 SVG 文件。')
     args=[str(exe),str(target.resolve()),*(str(f.resolve()) for f in extras)]
     if len(subprocess.list2cmdline(args))>31200:raise ValueError('图稿文件较多，请从文件夹打开。')
-    proc=invoke(args,shell=False,close_fds=True,cwd=str(exe.parent),
-                stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    # A batch may outlive the original selection. Revalidate each time, holding
+    # the checked file open until Windows has created the process.
+    with checked_program(exe):
+        proc=invoke(args,shell=False,close_fds=True,cwd=str(exe.parent),
+                    stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     try:
         rc=proc.wait(timeout=0.65)
     except subprocess.TimeoutExpired:return
