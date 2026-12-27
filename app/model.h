@@ -5,7 +5,7 @@
 #include <string.h>
 #include <stdio.h>
 #define VT_EDITION L"许乘凤专用版"
-#define VT_TITLE L"PDFVectorTrim  ·  " VT_EDITION
+#define VT_TITLE L"PDFVectorTrim"
 #define W 624
 #define H 400
 #define MAX_JOB 24

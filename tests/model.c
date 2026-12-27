@@ -3,7 +3,8 @@
 #include "../app/model.h"
 int main(void){
  assert(W==624&&H==400&&hit(260,H-1)==NONE);
- assert(!wcscmp(VT_TITLE,L"PDFVectorTrim  ·  许乘凤专用版"));
+ assert(!wcscmp(VT_TITLE,L"PDFVectorTrim"));
+ assert(!wcscmp(VT_EDITION,L"许乘凤专用版"));
  assert(phase==HOME&&hit(313,195)==SELECT_PDF&&hit(318,320)==SELECT_PDF);
  assert(hit(495,27)==HELP&&hit(599,29)==CLOSE_APP&&hit(550,30)==MINI);
  assert(tabNext(0)==SELECT_PDF);

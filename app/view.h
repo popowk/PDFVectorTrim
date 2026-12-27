@@ -46,9 +46,7 @@ static void folderIcon(float x,float y,Ink c){
 static void header(void){
  seg(0,56.5f,W,56.5f,TONE(0x2a2b2f,0xe6e7ed),1);
  logo(23,15,26);
- label(L"PDFVectorTrim",59,27.5f,137,17,650,HIGH);
- rr(195,16.5f,100,23,5.5f,TONE(0x29263d,0xf0eeff),TONE(0x464063,0xded9fc),1);
- center(VT_EDITION,195,27.8f,100,12.6f,520,PURPLE);
+ label(VT_TITLE,59,27.5f,137,17,650,HIGH);
  if(phase!=BUSY){
   Ink col=(showHelp==2||hot(UP_CHECK))?PURPLE:MID;
   if(hot(UP_CHECK))rr(366,13,101,30,6,TONE(0x303037,0xeeeef6),0,0);
@@ -237,7 +235,9 @@ static void linkCard(int id,float x,float w,const wchar_t *title,const wchar_t *
  seg(a-4,277,a+4,269,tint,1.45f);seg(a-3,269,a+4,269,tint,1.45f);seg(a+4,269,a+4,276,tint,1.45f);
 }
 static void updatesView(void){
- label(L"软件更新",26,96,220,20,620,HIGH);
+ label(L"软件更新",26,96,92,20,620,HIGH);
+ rr(122,84.5f,100,23,5.5f,TONE(0x29263d,0xf0eeff),TONE(0x464063,0xded9fc),1);
+ center(VT_EDITION,122,96.0f,100,12.6f,520,PURPLE);
  txt(L"当前版本   " VT_VERSION,325,96,272,13,450,MID,RGT);
  rr(24.5f,130.5f,575,96,10,BOARD,EDGE,1);
  Ink shade=updateState==UP_FAIL?AMBER:updateState==UP_OK?MINT:PURPLE;
