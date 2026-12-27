@@ -242,7 +242,7 @@ static void updatesView(void){
  rr(24.5f,130.5f,575,96,10,BOARD,EDGE,1);
  dot(48,159,4,PURPLE);
  label(L"在 GitHub 查看最新版本",63,159,516,15,570,HIGH);
- label(L"发布页列出 ZIP 和 EXE 的 SHA-256 校验值。程序不会自动下载或替换文件。",44,196,532,13,440,MID);
+ label(L"发布页列出 EXE 的 SHA-256 校验值。程序不会自动下载或替换文件。",44,196,532,13,440,MID);
  linkCard(LINK_REPO,24,348,L"GitHub 项目",L"github.com/popowk/PDFVectorTrim");
  linkCard(LINK_SITE,384,216,L"官方网站",L"https://tmd.pet/");
  action(BACK,25,330,124,L"返回",0);

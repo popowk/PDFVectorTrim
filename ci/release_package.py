@@ -41,11 +41,11 @@ def number(text):
     return t
 
 def published_assets(doc,expected):
-    """Only the two declared attachments may be on the verified release."""
+    """Only the individually verified EXE is allowed on the public release."""
     require(isinstance(doc,dict) and doc.get('draft') is False and doc.get('prerelease') is False)
     require(doc.get('tag_name')==expected=='v'+CURRENT and number(CURRENT)!=(0,0,0),'Unexpected package version')
     assets=doc.get('assets')
-    limits={ARCHIVE:(65536,MAX_SIZE), CHECKSUMS:(1,512)}
+    limits={EXE:(65536,MAX_SIZE)}
     require(isinstance(assets,list) and len(assets)==len(limits),'正式版附件数量异常。')
     verified={}
     for asset in assets:

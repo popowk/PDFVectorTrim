@@ -10,27 +10,14 @@ concurrency:
   group: pdfvectortrim-stable
   cancel-in-progress: false
 jobs:
-  plan:
-    if: github.repository == 'popowk/PDFVectorTrim' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      zip_release: ${{ steps.assets.outputs.zip_release }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - name: Check declared release attachments before staging a public ZIP
-        id: assets
-        run: python3 ci/latest.py --plan
   windows:
-    needs: plan
-    if: needs.plan.outputs.zip_release == 'true'
+    if: github.repository == 'popowk/PDFVectorTrim' && github.ref == 'refs/heads/main'
     runs-on: windows-2025
     timeout-minutes: 20
     permissions:
       contents: read
     outputs:
+      exe_sha: ${{ steps.hashes.outputs.exe_sha }}
       zip_sha: ${{ steps.hashes.outputs.zip_sha }}
       runtime_sha: ${{ steps.hashes.outputs.runtime_sha }}
       runtime_bytes: ${{ steps.hashes.outputs.runtime_bytes }}
@@ -59,6 +46,7 @@ jobs:
         id: hashes
         shell: pwsh
         run: |
+          "exe_sha=$((Get-FileHash dist/PDFVectorTrim.exe -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
           "zip_sha=$((Get-FileHash dist/PDFVectorTrim-Windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
           "runtime_sha=$((Get-FileHash build/runtime.bin -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
           "runtime_bytes=$((Get-Item build/runtime.bin).Length)" >> $env:GITHUB_OUTPUT
@@ -113,14 +101,19 @@ jobs:
         with:
           name: windows-candidate
           path: dist
-      - name: Verify exact bytes again before publishing
+      - name: Stage the verified EXE as the sole release asset
         env:
           SCANNED_ZIP_SHA: ${{ needs.scan.outputs.zip_sha }}
           SCANNED_EXE_SHA: ${{ needs.scan.outputs.exe_sha }}
-        run: python3 ci/latest.py --preflight
+          BUILD_EXE_SHA: ${{ needs.windows.outputs.exe_sha }}
+        run: |
+          set -euo pipefail
+          test -n "$BUILD_EXE_SHA" && test "$BUILD_EXE_SHA" = "$SCANNED_EXE_SHA" || exit 1
+          python3 ci/latest.py --preflight
       - name: Publish only a new stable version
         id: publish_release
         env:
+          SCANNED_EXE_SHA: ${{ needs.scan.outputs.exe_sha }}
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
@@ -138,16 +131,20 @@ jobs:
           }
           $main = gh api "repos/$env:GITHUB_REPOSITORY/commits/main" --jq '.sha'
           if ($LASTEXITCODE -or ($main -ne $env:GITHUB_SHA)) { throw "Main branch changed during build" }
-          gh release create $tag dist/PDFVectorTrim-Windows-x64.zip dist/SHA256SUMS.txt --target $env:GITHUB_SHA --title "PDFVectorTrim $v" --notes-file dist/RELEASE.md --latest
+          $tags = gh api "repos/$env:GITHUB_REPOSITORY/tags" --paginate --jq '.[].name'
+          if ($LASTEXITCODE -or ($tags -contains $tag)) { throw "Tag already exists or cannot list tags" }
+          $exe = "build/publish/PDFVectorTrim.exe"
+          $digest = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($digest -ne $env:SCANNED_EXE_SHA) { throw "Staged EXE changed" }
+          gh release create $tag $exe --target $env:GITHUB_SHA --title "PDFVectorTrim $v" --notes-file build/publish/RELEASE.md --latest
           if ($LASTEXITCODE) { throw "Release failed" }
-          $expected = "sha256:" + (Get-FileHash dist/PDFVectorTrim-Windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          $actual = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" --jq '.assets[] | select(.name=="PDFVectorTrim-Windows-x64.zip") | .digest'
-          if ($LASTEXITCODE -or ($actual -ne $expected)) { throw "Published digest mismatch" }
+          $actual = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" --jq 'select((.assets | length) == 1 and .assets[0].name == "PDFVectorTrim.exe") | .assets[0].digest'
+          if ($LASTEXITCODE -or ($actual -ne "sha256:$digest")) { throw "Published EXE digest or asset count mismatch" }
           "created=true" >> $env:GITHUB_OUTPUT
-      - name: Verify the published ZIP and embedded binary before removing older releases and tags
+      - name: Download and verify the public EXE before removing older releases and tags
         if: steps.publish_release.outputs.created == 'true'
         env:
           SCANNED_ZIP_SHA: ${{ needs.scan.outputs.zip_sha }}
           SCANNED_EXE_SHA: ${{ needs.scan.outputs.exe_sha }}
           GH_TOKEN: ${{ github.token }}
-        run: python3 ci/latest.py
+        run: python3 ci/latest.py --verify-and-cleanup

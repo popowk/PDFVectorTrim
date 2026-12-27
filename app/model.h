@@ -71,7 +71,7 @@ static void finishJob(int code){
  int failed=0;
  for(int i=0;i<num;i++){
   if(!jobs[i].out[0]&&!jobs[i].error[0])
-   putText(jobs[i].error,L"处理未完成，请检查解压目录和运行组件。");
+   putText(jobs[i].error,L"处理未完成，请检查程序目录和运行组件。");
   if(jobs[i].error[0])failed++;
  }
  if(num<expected&&num<MAX_JOB&&!jobs[num-1].error[0]){
