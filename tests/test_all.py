@@ -147,8 +147,21 @@ class Tests(unittest.TestCase):
         dest=Path(dict(records)['O'])
         self.assertTrue(dest.is_file())
         self.assertFalse(dest.samefile(src))
-        self.assertIn(('E',illustrator.VERIFY_ERROR),records)
+        self.assertIn(('W',illustrator.VERIFY_ERROR),records)
+        self.assertNotIn('E',dict(records))
         self.assertEqual(original,src.read_bytes())
+    def test_one_launch_warning_per_saved_file(self):
+        import run
+        files=[sample(self.dir/f'paper-{n}.pdf') for n in (1,2)]
+        with mock.patch.object(run,'line') as line, mock.patch.object(illustrator,'detect',
+                side_effect=illustrator.UnverifiedProgram('无法核验')) as detect, mock.patch.object(illustrator,'launch') as launch:
+            self.assertEqual(run.dispatch(list(map(str,files))),1)
+            detect.assert_called_once()
+            launch.assert_not_called()
+            self.assertEqual([v for (k,v),kw in line.call_args_list if k=='W'],['无法核验']*2)
+            self.assertFalse(any(k=='E' for (k,_),kw in line.call_args_list))
+            self.assertTrue(all(Path(v).is_file() for (k,v),kw in line.call_args_list if k=='O'))
+
     def test_cli(self):
         p=sample(self.p);f=self.dir/'另 一份.PDF';shutil.copyfile(p,f)
         child=subprocess.run([sys.executable,'-I','-B','-u',str(root/'core/run.py'),'--no-open',str(p),str(f)],capture_output=True)

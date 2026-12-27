@@ -155,6 +155,21 @@ static void activate(HWND h,int id){
  case TO_AI:case TO_SVG:case TO_PPTX:if(phase==HOME)outputKind=id-TO_AI;break;
  case FIGURES:if(phase==HOME)figuresOnly=!figuresOnly;break;
  case COMPARE:startReview();break;
+ case OPEN_WITH:{
+  if(phase!=DONE||showHelp||!jobs[idx].openFailed)break;
+  const wchar_t *path=jobs[idx].out,*ext=wcsrchr(path,L'.');
+  if(!ext||(_wcsicmp(ext,L".pdf")&&_wcsicmp(ext,L".svg"))||!path[0]||path[1]!=L':'||path[2]!=L'\\'||
+     wcschr(path+2,L':')||wcschr(path,L'"')||!_wcsicmp(path,jobs[idx].original))break;
+  DWORD attrs=GetFileAttributesW(path);
+  if(attrs==INVALID_FILE_ATTRIBUTES||(attrs&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))){
+   bad(L"副本已移动或不可用，请打开文件夹查看。");break;
+  }
+  OPENASINFO info={path,NULL,OAIF_EXEC};
+  HRESULT rc=SHOpenWithDialog(h,&info);
+  if(FAILED(rc)&&rc!=HRESULT_FROM_WIN32(ERROR_CANCELLED)&&rc!=E_ABORT)
+   bad(L"无法显示打开方式，请从文件夹打开已保存的副本。");
+  break;
+ }
  case FOLDER:{
   if(phase!=DONE||!jobs[idx].out[0])break;
   wchar_t d[4096];SET(d,jobs[idx].out);wchar_t *k=wcsrchr(d,L'\\');

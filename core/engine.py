@@ -1,10 +1,11 @@
 """PDFVectorTrim • PDF in, validated new file out. No Illustrator automation."""
 from __future__ import annotations
-import concurrent.futures,hashlib,io,json,logging,os,subprocess,sys,tempfile,zlib
+import concurrent.futures,hashlib,io,json,logging,os,struct,subprocess,sys,tempfile,zlib
 from dataclasses import dataclass
 from pathlib import Path
 from pypdf import PdfReader,PdfWriter
-from pypdf.generic import DecodedStreamObject,DictionaryObject,NameObject as N
+from pypdf.generic import (ArrayObject, DecodedStreamObject, DictionaryObject,
+                            IndirectObject, NameObject as N, NumberObject, StreamObject)
 import pypdfium2 as pdf
 import pypdfium2.raw as raw
 from markers import Keep, collapse
@@ -178,6 +179,237 @@ def rebuild(reader,pages,data,progress,signals,resources):
         if hits and '/XObject' in new['/Resources']:raise Mismatch('有散点未完整处理')
     return candidate,[i for i,_ in layout],npoints
 
+def paper_graph(reader):
+    """Compare the reachable document by value, including link destinations and tags.
+    Object numbers and the page tree may change when pypdf clones the document.
+    """
+    h=hashlib.sha256()
+    def feed(label,payload):
+        h.update(label);h.update(len(payload).to_bytes(8,'big'));h.update(payload)
+    def key(ref):
+        return ref.idnum,ref.generation
+    pages={key(p.indirect_reference):i for i,p in enumerate(reader.pages)}
+    if len(pages)!=len(reader.pages):raise Keep('页引用不唯一，已保留原结构。')
+    seen={};budget=400000
+    def visit(obj,depth=0):
+        nonlocal budget
+        budget-=1
+        if depth>160 or budget<0:raise Keep('文档结构较复杂，已保留原结构。')
+        if isinstance(obj,(IndirectObject,StreamObject)):
+            ref=key(obj) if isinstance(obj,IndirectObject) else id(obj)
+            if ref in pages:
+                feed(b'P',str(pages[ref]).encode())
+                return
+            if ref in seen:
+                feed(b'R',str(seen[ref]).encode())
+                return
+            seen[ref]=len(seen)
+            feed(b'@',str(seen[ref]).encode())
+            obj=obj.get_object()
+        if isinstance(obj,dict):
+            if isinstance(obj,StreamObject):feed(b'S',hashlib.sha256(obj._data).digest())
+            feed(b'{',b'')
+            for name in sorted(obj):
+                feed(b'K',str(name).encode('utf-8','surrogatepass'))
+                visit(obj[name] if type(obj) is dict else obj.raw_get(name),depth+1)
+            feed(b'}',b'')
+        elif isinstance(obj,list):
+            feed(b'[',str(len(obj)).encode())
+            for value in obj:visit(value,depth+1)
+        elif isinstance(obj,bytes):
+            feed(b'B',obj)
+        else:
+            feed(b'T',type(obj).__name__.encode())
+            feed(b'V',str(obj).encode('utf-8','surrogatepass'))
+    def entries(d,skip):
+        return {k:v for k,v in d.items() if k not in skip}
+    visit(entries(reader.root_object,{'/Pages'}))
+    for page in reader.pages:visit(entries(page,{'/Parent'}))
+    for name in ('/Info','/ID'):
+        if name in reader.trailer:
+            feed(b'M',name.encode());visit(reader.trailer[name])
+    return h.digest()
+
+
+def compact_paper(reader):
+    """Write reachable objects under their own IDs, including all article threads.
+    Keep streams separate. Batch only small dictionaries in PDF 1.5+ object streams.
+    """
+    pending=[reader.trailer.raw_get(key) for key in ('/Root','/Info','/ID') if key in reader.trailer]
+    objects={};budget=450000
+    while pending:
+        budget-=1
+        if budget<=0:raise Keep('文档结构过于复杂，保留原样副本。')
+        obj=pending.pop()
+        if isinstance(obj,IndirectObject):
+            if obj.generation or not 1<=obj.idnum<=100000:
+                raise Keep('存在特殊版本的对象引用，保留原样副本。')
+            if obj.idnum in objects:continue
+            ref=obj
+            obj=ref.get_object()
+            if obj is None:raise Mismatch('对象引用缺失')
+            objects[ref.idnum]=obj
+        elif isinstance(obj,StreamObject):
+            raise Keep('存在直接嵌入的内容流，保留原样副本。')
+        if isinstance(obj,dict):
+            if '/PieceInfo' in obj:raise Keep('存在应用私有数据，保留原样副本。')
+            if obj.get('/Type') in ('/Sig','/DocTimeStamp') or '/ByteRange' in obj:
+                raise Keep('存在签名数据，未更改文件。')
+            if obj.get('/Type') in ('/XRef','/ObjStm') or '/Linearized' in obj:raise Keep()
+            pending.extend(obj.values())
+        elif isinstance(obj,list):pending.extend(obj)
+
+    # Unreferenced linearization hints and previous revisions have no place
+    # in the new non-linearized document. Preserve the catalog and trailer IDs.
+    out=io.BytesIO()
+    out.write(reader.pdf_header.encode('ascii')+b'\n%\xe2\xe3\xcf\xd3\n')
+    records={};next_id=max(objects)+1
+    header=bytearray();group=bytearray();count=0
+
+    def emit(idx,obj):
+        records[idx]=(1,out.tell(),0)
+        out.write(f'{idx} 0 obj\n'.encode('ascii'))
+        obj.write_to_stream(out)
+        out.write(b'\nendobj\n')
+        if out.tell()>MAXFILE:raise Keep('重写文件过大，保留原样副本。')
+
+    def flush():
+        nonlocal count,next_id
+        if not count:return
+        obj=DecodedStreamObject();obj.set_data(bytes(header+group))
+        obj=obj.flate_encode(9)
+        obj.update({N('/Type'):N('/ObjStm'),N('/N'):NumberObject(count),
+                    N('/First'):NumberObject(len(header))})
+        emit(next_id,obj);next_id+=1
+        header.clear();group.clear();count=0
+
+    for idx,obj in sorted(objects.items()):
+        if (not isinstance(obj,DictionaryObject) or isinstance(obj,StreamObject)
+                or obj.get('/Type') in ('/Catalog','/Pages','/Page') or '/Linearized' in obj):
+            emit(idx,obj);continue
+        value=io.BytesIO();obj.write_to_stream(value)
+        if value.tell()>65536:
+            emit(idx,obj);continue
+        if count>=96 or len(group)+value.tell()>256*1024:flush()
+        header.extend(f'{idx} {len(group)}\n'.encode('ascii'))
+        records[idx]=(2,next_id,count)
+        group.extend(value.getvalue());group.append(10);count+=1
+    flush()
+    xref=out.tell()
+    records[next_id]=(1,xref,0)
+    free=0
+    for idx in range(next_id-1,0,-1):
+        if idx not in records:
+            records[idx]=(0,free,0);free=idx
+    records[0]=(0,free,65535)
+    index=DecodedStreamObject()
+    index.set_data(b''.join(struct.pack('>BIH',*records[i]) for i in range(next_id+1)))
+    index=index.flate_encode(9)
+    index.update({N('/Type'):N('/XRef'),N('/Size'):NumberObject(next_id+1),
+                  N('/W'):ArrayObject(map(NumberObject,[1,4,2]))})
+    for k in ('/Root','/Info','/ID'):
+        if k in reader.trailer:index[N(k)]=reader.trailer.raw_get(k)
+    emit(next_id,index)
+    out.write(f'startxref\n{xref}\n%%EOF\n'.encode('ascii'))
+    return out.getvalue()
+
+
+def structured_copy(reader,pages,data,progress,signals,resources):
+    """Keep the full catalog. Recompress only exact, bounded stream bytes."""
+    cat=reader.root_object
+    allowed={'/Type','/Pages','/Metadata','/Version','/PageMode','/PageLayout','/Lang',
+             '/Outlines','/Names','/Dests','/PageLabels','/StructTreeRoot','/MarkInfo',
+             '/OCProperties','/Threads','/OpenAction','/ViewerPreferences','/OutputIntents',
+             '/URI','/PieceInfo'}
+    if set(cat)-allowed or set(reader.trailer)-{'/Size','/Prev','/ID','/Root','/Info','/XRefStm'}:
+        raise Keep('检测到专用文档数据，已保留原样副本。')
+    if '/PieceInfo' in cat or any('/PieceInfo' in p for p in pages):
+        raise Keep('检测到应用私有编辑数据，已保留原样副本。')
+    if any('/PresSteps' in p or '/VP' in p for p in pages):
+        raise Keep('含演示步骤或测量视口，已保留原样副本。')
+    if int(reader.trailer['/Size'])>100000:
+        raise Keep('文档对象数量过多，已保留原样副本。')
+    protected=bool({'/StructTreeRoot','/OCProperties','/MarkInfo'} & set(cat))
+    remaining=MAXDECODE;seen=set();deltas=[];points=0;body_budget=MAXDECODE
+
+    def repack(stream):
+        nonlocal remaining
+        if not isinstance(stream,StreamObject) or id(stream) in seen or remaining<64:return
+        seen.add(id(stream))
+        if any(k in stream for k in ('/F','/FFilter','/FDecodeParms','/PieceInfo','/Metadata')):return
+        raw_data=stream._data
+        if not isinstance(raw_data,bytes) or not 64<=len(raw_data)<=min(remaining,24*1024*1024):return
+        method=stream.get('/Filter')
+        if method is None and '/DecodeParms' not in stream:
+            plain=raw_data
+        elif method=='/FlateDecode':
+            dec=zlib.decompressobj()
+            try:plain=dec.decompress(raw_data,min(24*1024*1024,remaining)+1)
+            except zlib.error:return
+            remaining-=min(remaining,len(plain))
+            if not dec.eof or dec.unused_data or dec.unconsumed_tail:return
+        else:return
+        if method is None:remaining-=len(plain)
+        packed=zlib.compress(plain,9)
+        if len(packed)+(24 if method is None else 0)>=len(raw_data):return
+        if zlib.decompress(packed)!=plain:raise Mismatch('页面数据复核失败')
+        # Change only the encoding. Preserve any existing predictor parameters.
+        stream._data=packed
+        stream[N('/Filter')]=N('/FlateDecode')
+
+    for i,pg in enumerate(pages):
+        progress(16+int(37*i/len(pages)),f'保留文档结构，分析第 {i+1} 页')
+        hits=0
+        body=get_body(pg) if (not protected or signals.budget>0) else b''
+        body_budget-=len(body)
+        if body_budget<0:raise Keep('页面解码数据过大，已保留原样副本。')
+        signals.page(body)
+        res=pg.get('/Resources')
+        xo=res.get_object().get('/XObject') if res else None
+        had_crop='/CropBox' in pg
+        if xo and not protected and '/StructParents' not in pg and body:
+            try:
+                new,hits,nodes=collapse(reader,pg,data,body)
+            except (Keep,ValueError,KeyError,OverflowError,AttributeError,TypeError,zlib.error):
+                resources.apply(pg,reader,body)
+            else:
+                if hits:
+                    clean_res=DictionaryObject(dict(pg['/Resources']))
+                    del clean_res['/XObject'];pg[N('/Resources')]=clean_res
+                    st=DecodedStreamObject();st.set_data(new)
+                    pg[N('/Contents')]=st.flate_encode(9)
+                    points+=nodes
+            # PdfReader.pages contains flattened views. The catalog clone
+            # reads the underlying page dictionary, not the flattened view.
+            target=pg.indirect_reference.get_object()
+            if not had_crop:pg.pop('/CropBox',None)
+            if hits:target[N('/Contents')]=pg.raw_get('/Contents')
+            if pg.raw_get('/Resources') is not res:target[N('/Resources')]=pg.raw_get('/Resources')
+        deltas.append(hits)
+        if hits:continue
+        if '/Contents' in pg:
+            content=pg['/Contents']
+            for item in (content if isinstance(content,ArrayObject) else [content]):
+                repack(item.get_object())
+        if xo:
+            for entry in pg['/Resources'].get('/XObject',DictionaryObject()).get_object().values():
+                ob=entry.get_object()
+                if ob.get('/Subtype') in ('/Image','/Form'):repack(ob)
+    progress(56,'复核书签、链接、图层和页面资源')
+    expected=paper_graph(reader)
+    if not any(deltas) and reader.pdf_header in ('%PDF-1.5','%PDF-1.6','%PDF-1.7','%PDF-2.0'):
+        result=compact_paper(reader)
+    else:
+        writer=PdfWriter(clone_from=reader)
+        buf=io.BytesIO();writer.write(buf)
+        result=buf.getvalue()
+    if len(result)>MAXFILE:raise Keep('保留文档结构后体积增大，已保留原样副本。')
+    check=PdfReader(io.BytesIO(result),strict=True)
+    if len(check.pages)!=len(pages) or paper_graph(check)!=expected:
+        raise Mismatch('文档结构复核未通过')
+    return result,deltas,points
+
+
 def temporary(folder):
     return tempfile.NamedTemporaryFile(dir=folder,prefix='.vt-',suffix='.part',delete=False)
 
@@ -258,10 +490,11 @@ def process(path,progress=lambda n,msg:None,parallel=True,*,prepare=False):
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
         if parallel:future=executor.submit(external_proof,data)
         try:
-            if keep:raise Keep('文档带有图层、私有数据或特殊页面设置，已保留原结构。')
-            candidate,deltas,npoints=rebuild(r,pages,data,progress,signals,resources)
+            build=structured_copy if keep else rebuild
+            candidate,deltas,npoints=build(r,pages,data,progress,signals,resources)
             count=sum(deltas)
-            if len(candidate)>=len(data) and not count:raise Keep('重新压缩后文件没有变小，保留原结构。')
+            if len(candidate)>=len(data) and not count:
+                raise Keep('已逐页检查，无损重写后没有变小，保留原样副本。')
             progress(69,'重开副本，核对文字、对象数量和画面')
             after=proof(candidate)
             before=future.result() if future else proof(data,True)
@@ -269,6 +502,7 @@ def process(path,progress=lambda n,msg:None,parallel=True,*,prepare=False):
             content=candidate;hits=count;nodes=npoints
             mode='vector' if hits else 'compressed'
             detail=(f'已合并 {hits:,} 组填充与描边，保留 {nodes:,} 个轮廓锚点' if hits else '已压缩页面数据，保留原有路径和锚点。')
+            if keep and not hits:detail='已无损压缩，保留文档结构、文字和矢量路径。'
         except Keep as why:
             detail=str(why) or '此文件已较紧凑或包含复杂结构，副本与原文件一致。'
         except Mismatch as exc:

@@ -77,6 +77,53 @@ class PublisherPolicy(unittest.TestCase):
         self.assertRaises(ai.UnverifiedProgram, self.launch)
         self.invoke.assert_not_called()
 
+    def test_resolve_alias_before_both_checks(self):
+        alias=self.folder/'short'/'..'/'Illustrator.exe'
+        (self.folder/'short').mkdir()
+        self.running.return_value=[str(alias)]
+        self.assertEqual(ai.find_installation(),self.app)
+        self.lock.assert_called_once_with(self.app)
+
+    def test_actionable_issuer_path_and_trust_messages(self):
+        self.signer.side_effect=publisher.TrustFailure(0x800B010A)
+        self.assertRaisesRegex(ai.UnverifiedProgram,'证书链.*800B010A',ai.find_installation)
+        self.lock.side_effect=PermissionError('denied')
+        self.assertRaisesRegex(ai.UnverifiedProgram,'路径或访问权限',self.launch)
+        self.invoke.assert_not_called()
+
+    def test_secondary_signature_has_independent_trust_state(self):
+        history=[]
+        def invoke(hwnd,action,ptr):
+            data=c.cast(ptr,c.POINTER(publisher._TrustData)).contents
+            opt=c.cast(data.settings,c.POINTER(publisher._SignatureSettings)).contents
+            history.append((data.action,opt.index))
+            if data.action==2:return 0
+            self.assertTrue(data.flags & 0x1000)
+            if not opt.index:
+                opt.secondary=2
+                return 0x800B010A
+            data.state=70+opt.index
+            opt.verified=opt.index
+            return 0
+        with patch.object(publisher,'_library'),patch.object(publisher,'_function',return_value=invoke), \
+             patch.object(publisher,'_organization',return_value='Adobe Inc.') as org:
+            self.assertEqual(publisher.verified_signer(self.app,42),'Adobe Inc.')
+            self.assertEqual(history,[(1,0),(2,0),(1,1),(2,1)])
+            self.assertEqual(org.call_args.args[-1],71)
+
+    def test_reject_tampered_revoked_or_unsigned_file(self):
+        for status in (0x80096010,0x800B010C,0x800B0100):
+            def invoke(hwnd,action,ptr):
+                data=c.cast(ptr,c.POINTER(publisher._TrustData)).contents
+                opt=c.cast(data.settings,c.POINTER(publisher._SignatureSettings)).contents
+                self.assertEqual(opt.index,0)
+                opt.secondary=3
+                return status
+            with patch.object(publisher,'_library'),patch.object(publisher,'_function',return_value=invoke), \
+                 patch.object(publisher,'_organization') as org:
+                self.assertRaises(publisher.TrustFailure,publisher.verified_signer,self.app,42)
+                org.assert_not_called()
+
     def test_hold_file_through_process_creation(self):
         events = []
         @contextmanager
@@ -124,7 +171,7 @@ class WindowsTrust(unittest.TestCase):
                         pass
             sample.write_bytes(b'unsigned test fixture')
             with publisher.locked_file(sample) as handle:
-                self.assertIsNone(publisher.verified_signer(sample, handle))
+                self.assertRaises(publisher.TrustFailure,publisher.verified_signer,sample,handle)
 
     def test_network_and_relative_paths_are_rejected(self):
         for p in (Path(r'\\example.invalid\share\Illustrator.exe'), Path('Illustrator.exe')):

@@ -11,12 +11,12 @@
 #define MAX_JOB 24
 #define ARR(a) (sizeof(a)/sizeof((a)[0]))
 typedef uint32_t Ink;
-enum {NONE, SELECT_PDF, FOLDER, HELP, MINI, CLOSE_APP, PREV, NEXT, BACK, UP_CHECK, LINK_RELEASE, LINK_REPO, LINK_SITE, TO_AI, TO_SVG, TO_PPTX, FIGURES, COMPARE};
+enum {NONE, SELECT_PDF, FOLDER, HELP, MINI, CLOSE_APP, PREV, NEXT, BACK, UP_CHECK, LINK_RELEASE, LINK_REPO, LINK_SITE, TO_AI, TO_SVG, TO_PPTX, FIGURES, COMPARE, OPEN_WITH};
 enum {HOME, BUSY, DONE};
 enum {UNCHANGED, VECTOR, COMPRESSED, AS_SVG, AS_PPTX};
 typedef struct {
  wchar_t name[1024],out[4096],input[36],output[36],delta[36],pages[60],original[4096],hashPair[140],desc[520],hint[512],error[900];
- int mode,ratio;
+ int mode,ratio,openFailed;
 } Row;
 static Row jobs[MAX_JOB];
 static int outputKind,figuresOnly,reviewBusy;
@@ -62,6 +62,7 @@ static void receive(unsigned key,const wchar_t *v){
  case 'G':j->ratio=bound((int)wcstol(v,NULL,10),10000);break;
  case 'H':putText(j->hint,v);break;
  case 'D':putText(j->desc,v);break;
+ case 'W':j->openFailed=1;putText(j->error,v);break;
  case 'E':putText(j->error,v);break;
  case 'K':j->mode=!wcscmp(v,L"svg")?AS_SVG:!wcscmp(v,L"pptx")?AS_PPTX:!wcscmp(v,L"vector")?VECTOR:!wcscmp(v,L"compressed")?COMPRESSED:UNCHANGED;break;
  }
@@ -122,7 +123,10 @@ static int hit(int x,int y){
  }
  if(phase==DONE){
   if(inBox(x,y,456,328,144,42))return SELECT_PDF;
-  if(comparable(&jobs[idx])&&inBox(x,y,226,328,172,42))return COMPARE;
+  if(jobs[idx].openFailed&&jobs[idx].out[0]){
+   if(inBox(x,y,178,328,126,42))return OPEN_WITH;
+   if(comparable(&jobs[idx])&&inBox(x,y,315,328,130,42))return COMPARE;
+  }else if(comparable(&jobs[idx])&&inBox(x,y,226,328,172,42))return COMPARE;
   if(jobs[idx].out[0]&&inBox(x,y,24,328,148,42))return FOLDER;
   if(num>1&&idx>0&&inBox(x,y,476,79,34,34))return PREV;
   if(num>1&&idx+1<num&&inBox(x,y,566,79,34,34))return NEXT;
@@ -141,6 +145,7 @@ static int tabNext(int backwards){
   order[n++]=SELECT_PDF;
   if(phase==HOME){order[n++]=TO_AI;order[n++]=TO_SVG;order[n++]=TO_PPTX;order[n++]=FIGURES;}
   if(phase==DONE){
+   if(jobs[idx].openFailed&&jobs[idx].out[0])order[n++]=OPEN_WITH;
    if(comparable(&jobs[idx]))order[n++]=COMPARE;
    if(jobs[idx].out[0])order[n++]=FOLDER;
    if(idx>0)order[n++]=PREV;
