@@ -63,14 +63,8 @@ jobs:
           .\build\model-test.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -I -B -m unittest discover -s tests -p "test_*.py" -v
-      - name: Exercise ZIP update, replacement and relaunch on Windows
+      - name: Verify manual version page, Back, Esc and both Windows themes
         if: steps.source.outputs.code == 'true'
-        env:
-          PYTHONUTF8: '1'
-        run: python ci/upgrade_smoke.py --local
-      - name: Check theme switching in the native window
-        if: steps.source.outputs.code == 'true'
-        continue-on-error: true
         shell: pwsh
         run: ./ci/capture.ps1
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f

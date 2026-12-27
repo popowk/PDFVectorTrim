@@ -2,7 +2,7 @@ name: Windows build and release
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/windows.yml', 'ci/latest.py', 'ci/scan_release.py', 'VERSION', 'runtime.lock.json', 'app/**', 'core/**', 'tests/**', 'scripts/**']
+    paths: ['.github/workflows/windows.yml', 'ci/latest.py', 'ci/release_package.py', 'ci/scan_release.py', 'VERSION', 'runtime.lock.json', 'app/**', 'core/**', 'tests/**', 'scripts/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -39,7 +39,7 @@ jobs:
           python -m ziglang cc -std=c11 -Wall -Wextra -Werror tests/model.c -o build/model-test.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           .\build\model-test.exe
-      - name: PDF, update and Windows integration tests
+      - name: PDF, package validation and Windows integration tests
         run: python -I -B -m unittest discover -s tests -p "test_*.py" -v
       - name: Record the exact Windows package
         id: hashes

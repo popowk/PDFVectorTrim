@@ -80,7 +80,7 @@ def dispatch(argv):
     return 1 if error else 0
 
 def self_test():
-    import io,engine,illustrator,updates,review,exports
+    import io,engine,illustrator,review,exports
     from PIL import Image,features
     if not features.check('webp') or not features.check('jpg'):raise ValueError("Image codecs")
     b=io.BytesIO()
@@ -93,7 +93,6 @@ def self_test():
     buf=io.BytesIO();w.write(buf)
     meta,_=engine.external_proof(buf.getvalue())
     if len(meta)!=1 or meta[0][:2]!=[16.0,12.0]:raise ValueError("Renderer")
-    updates.number(updates.CURRENT)
 
 if __name__=='__main__' and sys.argv[1:2]==['--compare']:
     try:

@@ -2,7 +2,7 @@
 
 ## 提交和合并
 
-在本仓库的开发分支推送提交后，GitHub Actions 会准备与当前 main 合并后的内容，检查差异、说明文档和本地链接。涉及代码的改动还需要通过 Windows 单文件构建、ZIP 回读校验、原生界面状态测试、Python 集成测试和隔离客户端更新演练。
+在本仓库的开发分支推送提交后，GitHub Actions 会准备与当前 main 合并后的内容，检查差异、说明文档和本地链接。涉及代码的改动还需要通过 Windows 单文件构建、ZIP 回读校验、原生界面状态测试、Python 集成测试和 Windows 版本页面测试。
 
 - 检查成功后，有面向 main 的非草稿 PR 时通过 GitHub 合并该 PR。没有 PR 的内部开发分支直接合并。未准备好合并的工作请在推送时使用草稿 PR。
 - 遇到合并冲突、测试失败、要求修改的评审意见、外部派生仓库或草稿时，保留分支供人工处理。外部作者请通过 PR 提交。
@@ -17,6 +17,10 @@ Windows 构建与测试通过后，独立的 Linux 作业会核对 ZIP 和内置
 
 发布作业会重新核对同一份构建产物，然后自动发布 `PDFVectorTrim-Windows-x64.zip` 和 `SHA256SUMS.txt`，再从 GitHub 下载。核对 ZIP 的来源、文件大小和 GitHub 的 SHA-256，然后回读唯一的 EXE，核对程序身份和版本，并分别验证压缩包和程序的 SHA-256。核验成功后删除较早的正式 Release 和对应版本标签，保留最新正式版。草稿、无关标签和用户电脑上的文件不参与清理。
 
-分支检查在临时 Windows 环境中用这次生成的 ZIP 测试自动解压、替换和重启，不会操作用户的文件。如果运行环境没有可用的 Windows 扫描服务，或系统要求人工确认，无人值守测试会验证取消后仍保留原程序和图稿，并与完成自动更新的结果分开记录。需要验证线上下载时，可从 Actions 手动运行 ZIP upgrade smoke test。
+## 客户端检查更新
+
+点击「检查更新」仅显示本机的版本信息。点击「打开发布页」后，系统默认浏览器访问 [GitHub 最新正式版](https://github.com/popowk/PDFVectorTrim/releases/latest)。程序不查询远程版本，不下载、安装或替换程序文件，也不会通过更新流程重启自身。发布包的校验代码只在构建和发布环境中使用。
+
+Windows 测试打开临时目录中的本次构建，检查深浅色下的版本页面、返回按钮和 Esc 键，并确认程序与示例文件未被改写。可以在 Actions 中单独运行 Version page smoke test。
 
 [自动合并](../.github/workflows/integrate.yml) · [Windows 构建和发布](../.github/workflows/windows.yml) · [发布保留规则](../ci/latest.py)

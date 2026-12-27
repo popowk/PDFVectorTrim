@@ -11,7 +11,7 @@
 #define MAX_JOB 24
 #define ARR(a) (sizeof(a)/sizeof((a)[0]))
 typedef uint32_t Ink;
-enum {NONE, SELECT_PDF, FOLDER, HELP, MINI, CLOSE_APP, PREV, NEXT, BACK, UP_CHECK, UP_APPLY, LINK_REPO, LINK_SITE, TO_AI, TO_SVG, TO_PPTX, FIGURES, COMPARE};
+enum {NONE, SELECT_PDF, FOLDER, HELP, MINI, CLOSE_APP, PREV, NEXT, BACK, UP_CHECK, LINK_RELEASE, LINK_REPO, LINK_SITE, TO_AI, TO_SVG, TO_PPTX, FIGURES, COMPARE};
 enum {HOME, BUSY, DONE};
 enum {UNCHANGED, VECTOR, COMPRESSED, AS_SVG, AS_PPTX};
 typedef struct {
@@ -34,33 +34,6 @@ static void copyText(wchar_t *out,size_t n,const wchar_t *src) {
  wmemcpy(out,src,len);out[len]=0;
 }
 #define putText(a,b) copyText(a,ARR(a),b)
-enum {UP_IDLE,UP_WORK,UP_NEW,UP_OK,UP_FAIL};
-static int updateState,upRunning;
-static wchar_t updateMessage[512],offer[144],offerVersion[23];
-static void updateStart(int apply){
- upRunning=1;updateState=UP_WORK;showHelp=2;focusId=hover=0;
- if(!apply)offer[0]=offerVersion[0]=0;
- putText(updateMessage,apply?L"正在重新核对发布信息":L"正在连接 GitHub");
-}
-static void updateEvent(unsigned key,const wchar_t *v){
- if(key=='u'){
-  size_t n=wcslen(v),a=wcscspn(v,L" ");
-  if(n<ARR(offer)&&a>0&&a<ARR(offerVersion)&&n>a+66
-     &&wcsspn(v,L"0123456789.")==a&&v[a]==L' '&&wcsspn(v+a+1,L"0123456789abcdef")==64
-     &&v[a+65]==L' '&&wcsspn(v+a+66,L"0123456789")==n-a-66){
-   putText(offer,v);copyText(offerVersion,a+1,v);updateState=UP_NEW;
-   swprintf(updateMessage,ARR(updateMessage),L"发现新版本  %ls",offerVersion);
-  }else{updateState=UP_FAIL;putText(updateMessage,L"版本信息不完整，更新已取消。");}
- }else if(key=='t'||key=='d'||key=='e'||key=='z'){
-  putText(updateMessage,v);
-  if(key=='d')updateState=UP_OK;
-  if(key=='e')updateState=UP_FAIL;
- }
-}
-static void updateEnd(void){
- upRunning=0;
- if(updateState==UP_WORK)updateEvent('e',L"更新组件未能完成检查，请稍后重试。");
-}
 static int bound(int n,int cap){return n<0?0:n>cap?cap:n;}
 static void startJob(int n){
  memset(jobs,0,sizeof(jobs));num=idx=hover=focusId=showHelp=0;
@@ -119,8 +92,9 @@ static const wchar_t *basenameOf(const wchar_t *s) {
 static int inBox(int x,int y,int l,int t,int w,int h){
  return x>=l&&x<l+w&&y>=t&&y<t+h;
 }
-/* Fixed destinations only. Update metadata never selects the browser URL. */
+/* Only explicit clicks on the version screen may open these fixed web pages. */
 static const wchar_t *linkURL(int id){
+ if(id==LINK_RELEASE)return L"https://github.com/popowk/PDFVectorTrim/releases/latest";
  if(id==LINK_REPO)return L"https://github.com/popowk/PDFVectorTrim";
  if(id==LINK_SITE)return L"https://tmd.pet/";
  return NULL;
@@ -128,16 +102,15 @@ static const wchar_t *linkURL(int id){
 static int hit(int x,int y){
  if(inBox(x,y,575,0,49,56))return CLOSE_APP;
  if(inBox(x,y,529,0,46,56))return MINI;
- if(showHelp==2){
-  if(inBox(x,y,24,241,348,64))return LINK_REPO;
-  if(inBox(x,y,384,241,216,64))return LINK_SITE;
- }
- if(upRunning||reviewBusy)return NONE;
+ if(reviewBusy)return NONE;
  if(inBox(x,y,475,8,40,40))return HELP;
  if(phase!=BUSY&&inBox(x,y,364,9,104,38))return UP_CHECK;
  if(showHelp==2){
+  if(phase==BUSY)return NONE;
+  if(inBox(x,y,24,241,348,64))return LINK_REPO;
+  if(inBox(x,y,384,241,216,64))return LINK_SITE;
   if(inBox(x,y,25,329,124,42))return BACK;
-  if(inBox(x,y,451,329,148,42))return updateState==UP_NEW?UP_APPLY:UP_CHECK;
+  if(inBox(x,y,451,329,148,42))return LINK_RELEASE;
   return NONE;
  }
  if(showHelp)return inBox(x,y,474,330,124,40)?BACK:NONE;
@@ -162,7 +135,7 @@ static int tabNext(int backwards){
  int order[10],n=0;
  if(showHelp==2){
   order[n++]=LINK_REPO;order[n++]=LINK_SITE;
-  if(!upRunning){order[n++]=BACK;order[n++]=updateState==UP_NEW?UP_APPLY:UP_CHECK;}
+  order[n++]=BACK;order[n++]=LINK_RELEASE;
  }
  else if(showHelp)order[n++]=BACK;
  else if(phase!=BUSY){
@@ -176,7 +149,7 @@ static int tabNext(int backwards){
   }
  }
  if(phase!=BUSY&&showHelp!=2)order[n++]=UP_CHECK;
- if(!upRunning)order[n++]=HELP;
+ order[n++]=HELP;
  for(int i=0;i<n;i++)if(order[i]==focusId)return order[(i+n+(backwards?-1:1))%n];
  return order[backwards?n-1:0];
 }

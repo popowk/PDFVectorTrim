@@ -50,8 +50,8 @@ static void header(void){
  if(phase!=BUSY){
   Ink col=(showHelp==2||hot(UP_CHECK))?PURPLE:MID;
   if(hot(UP_CHECK))rr(366,13,101,30,6,TONE(0x303037,0xeeeef6),0,0);
-  seg(382,20,382,30,col,1.35f);seg(378,26,382,30,col,1.35f);
-  seg(386,26,382,30,col,1.35f);seg(376,34,388,34,col,1.35f);
+  ring(382,28,7,col,1.35f);
+  dot(382,24.5f,1,col);seg(382,27.5f,382,31.5f,col,1.45f);
   label(L"检查更新",396,28,69,13,450,col);
  }
  if(hot(HELP)||showHelp==1)rr(480,13,30,30,6,TONE(0x303037,0xeeeef6),0,0);
@@ -240,17 +240,13 @@ static void updatesView(void){
  center(VT_EDITION,122,96.0f,100,12.6f,520,PURPLE);
  txt(L"当前版本   " VT_VERSION,325,96,272,13,450,MID,RGT);
  rr(24.5f,130.5f,575,96,10,BOARD,EDGE,1);
- Ink shade=updateState==UP_FAIL?AMBER:updateState==UP_OK?MINT:PURPLE;
- dot(48,159,4,shade);
- label(updateMessage,63,159,516,15,570,shade);
- label(L"先校验 ZIP，再交给 Windows 安全检查。通过后备份并更新。",44,196,532,13,440,MID);
+ dot(48,159,4,PURPLE);
+ label(L"在 GitHub 查看最新版本",63,159,516,15,570,HIGH);
+ label(L"点击下方按钮，用默认浏览器打开发布页。程序不会自动下载或替换文件。",44,196,532,13,440,MID);
  linkCard(LINK_REPO,24,348,L"GitHub 项目",L"github.com/popowk/PDFVectorTrim");
  linkCard(LINK_SITE,384,216,L"官方网站",L"https://tmd.pet/");
- if(upRunning)center(L"请保持窗口打开",24,349,576,13,480,MID);
- else{
-  action(BACK,25,330,124,L"返回",0);
-  action(updateState==UP_NEW?UP_APPLY:UP_CHECK,451,330,148,updateState==UP_NEW?L"更新并重启":L"重新检查",0);
- }
+ action(BACK,25,330,124,L"返回",0);
+ action(LINK_RELEASE,451,330,148,L"打开发布页",0);
 }
 static void drawUI(void){
  rr(0,0,W,H,0,PANEL,0,0);header();
