@@ -1,11 +1,11 @@
-## PDFVectorTrim 1.0.7 · Windows x64
+## PDFVectorTrim 1.0.8 · Windows x64
 
-[下载 Windows x64 ZIP](https://github.com/popowk/PDFVectorTrim/releases/download/v1.0.7/PDFVectorTrim-Windows-x64.zip)
+[下载 Windows x64 ZIP](https://github.com/popowk/PDFVectorTrim/releases/download/v1.0.8/PDFVectorTrim-Windows-x64.zip) · [查看 SHA-256 校验值](https://github.com/popowk/PDFVectorTrim/releases/download/v1.0.8/SHA256SUMS.txt)
 
-本版改进了自动更新时的文件保护。PDF 处理、导出和界面保持不变。
+从 1.0.8 起，更新改为手动下载。点击「检查更新」可离线查看当前版本。再点「打开发布页」，默认浏览器会打开 GitHub 正式版页面。
 
-- 系统拒绝替换文件时，更新立即停止，不再反复尝试。
-- 更新器在安装、自检和回滚时都核对文件身份和内容，避免覆盖或删除同名的其他文件。
-- 如果新版被隔离，更新器不会重建它。启动失败时，只有确认当前文件和备份都未被替换，才会回滚。失败后不自动启动程序。
+- 移除客户端自动下载、替换和重启程序的功能。
+- PDF、SVG、PPTX 共用写入校验和同名文件保护。保存前再次核对原稿，检测到变化时停止保存。
+- 发布前逐一核对程序内置的项目脚本与本次发布的源码。
 
-这些改动从 1.0.7 发起后续更新时生效。旧版曾收到 360 的 Trojan.Win64.SilverFox.ZAX 告警，目前尚无厂商复核结论。程序未进行 Windows 代码签名。如遇安全告警，请保留隔离，不要添加排除项，可通过 [360 官方页面](https://open.soft.360.cn/report.php) 提交复核。
+旧版曾收到 360 的 Trojan.Win64.SilverFox.ZAX 告警，原因尚未确认。1.0.8 未进行 Windows 代码签名，也未获 360 复核结论。如遇告警，请保留隔离，不要添加排除项。可通过 [360 官方页面](https://open.soft.360.cn/report.php) 提交复核。
