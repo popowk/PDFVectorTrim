@@ -8,8 +8,7 @@ import subprocess
 import tempfile
 import sys
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"core"))
-from updates import ARCHIVE,EXE,parse,read_package
+from release_package import ARCHIVE,EXE,parse,read_package
 
 def version(tag):
     if not isinstance(tag,str) or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+',tag):

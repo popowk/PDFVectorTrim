@@ -49,7 +49,7 @@ def payload():
         with zipfile.ZipFile(loc) as z:
             for info in z.infolist():
                 if not info.is_dir():add(info.filename,z.read(info))
-    for n in ['engine.py','illustrator.py','markers.py','run.py','updates.py','winsafety.py','diagnostics.py','probe.py','resources.py','review.py','artwork.py','exports.py','drawingml.py','vectors.py']:
+    for n in ['engine.py','illustrator.py','markers.py','run.py','diagnostics.py','probe.py','resources.py','review.py','artwork.py','exports.py','drawingml.py','vectors.py']:
         b=Path('core',n).read_bytes()
         compile(b,n,'exec')
         add(n,b)
@@ -79,8 +79,8 @@ def build():
         '-ffile-prefix-map='+str(ROOT)+'=.','-Ibuild','app/main.c','build/VectorTrim.res','-o',str(exe),
         '-luser32','-lshell32','-lgdi32','-lcomdlg32','-lcomctl32','-ladvapi32','-lversion','-lgdiplus','-ldwmapi','-lbcrypt']
     subprocess.run(zig+args,check=True)
-    sys.path.insert(0,str(ROOT/'core'))
-    from updates import ARCHIVE,EXE,inspect_pe,read_package
+    sys.path.insert(0,str(ROOT/'ci'))
+    from release_package import ARCHIVE,EXE,inspect_pe,read_package
     data=exe.read_bytes()
     if data.count(blob)!=1 or str(ROOT).encode() in data:raise ValueError('Bundle verification')
     inspect_pe(data,version)

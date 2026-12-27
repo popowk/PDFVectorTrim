@@ -6,12 +6,10 @@ import re
 import shutil
 import struct
 import subprocess
-import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "core"))
-from updates import ARCHIVE, CURRENT, EXE, read_package, sha
+from release_package import ARCHIVE, CURRENT, EXE, read_package, sha
 
 
 def verify(folder, digest):
@@ -53,6 +51,9 @@ def stage(dist, dest, digest, payload_digest, length):
         if not 0 < a < 128 or p + a + b > len(block):
             raise ValueError("Bad runtime entry")
         name = bytes(block[p:p+a]).decode("ascii")
+        if name.replace("\\", "/").rsplit("/", 1)[-1].casefold() in {
+                "updates.py", "winsafety.py", "release_package.py"}:
+            raise ValueError("Unexpected update or release tooling in desktop runtime")
         suffix = Path(name).suffix
         if not re.fullmatch(r'(?:\.[A-Za-z0-9_+-]{1,32})?', suffix):
             raise ValueError("Unexpected suffix")

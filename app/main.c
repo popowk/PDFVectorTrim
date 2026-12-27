@@ -24,8 +24,6 @@ static HWND window;
 static wchar_t core[4096],command[BIG],files[BIG];
 static int dpi=96,fileCount;
 static int px(int x){return MulDiv(x,dpi,96);}
-#define UPDATE_FINISH (WM_APP+4)
-#define UPDATE_EXIT (WM_APP+5)
 #define REVIEW_FINISH (WM_APP+6)
 #include "runtime.h"
 static void tell(wchar_t type,const wchar_t *s){SendMessageW(window,EVT,type,(LPARAM)s);}
@@ -58,9 +56,9 @@ static DWORD run(const wchar_t *program,wchar_t *args,int capture){
  DWORD rc=1;WaitForSingleObject(pi.hProcess,INFINITE);GetExitCodeProcess(pi.hProcess,&rc);
  CloseHandle(pi.hThread);CloseHandle(pi.hProcess);return rc;
 }
-static DWORD executeScript(const wchar_t *script,const wchar_t *args,int capture){
+static DWORD runEngine(const wchar_t *args,int capture){
  wchar_t exe[4096],scr[4096];
- if(FAILED(StringCchPrintfW(scr,CNT(scr),L"%ls\\%ls",core,script))||
+ if(FAILED(StringCchPrintfW(scr,CNT(scr),L"%ls\\run.py",core))||
     FAILED(StringCchPrintfW(exe,CNT(exe),L"%ls\\python.exe",core))||
     FAILED(StringCchPrintfW(command,CNT(command),L"\"%ls\" -I -B -u \"%ls\" %ls",exe,scr,args)))return 2;
  return run(exe,command,capture);
@@ -69,7 +67,7 @@ static DWORD runFiles(int quiet,int capture){
  static wchar_t args[BIG];
  const wchar_t *kind=outputKind==2?L"--pptx ":outputKind==1?L"--svg ":L"";
  if(FAILED(StringCchPrintfW(args,CNT(args),L"%ls%ls%ls%ls",quiet?L"--no-open ":L"",kind,figuresOnly?L"--figures ":L"",files)))return 10;
- return executeScript(L"run.py",args,capture);
+ return runEngine(args,capture);
 }
 static DWORD WINAPI worker(void *unused){
  (void)unused;
@@ -84,35 +82,17 @@ static DWORD WINAPI worker(void *unused){
  }
  PostMessageW(window,FINISH,code,0);return 0;
 }
-static DWORD WINAPI updater(void *param){
- int apply=param!=NULL;
- if(!runtime())tell('e',L"组件缺失或无法核验，已停止。请查看安全软件记录。");
- else{
-  wchar_t args[180];
-  if(apply)StringCchPrintfW(args,CNT(args),L"--apply %ls",offer);
-  else SET(args,L"--check");
-  executeScript(L"updates.py",args,1);
- }
- PostMessageW(window,UPDATE_FINISH,0,0);return 0;
-}
-static void checkUpdate(int apply){
- if(phase==BUSY||reviewBusy||upRunning||(apply&&(updateState!=UP_NEW||!offer[0])))return;
- updateStart(apply);
- HANDLE th=CreateThread(NULL,0,updater,apply?(LPVOID)(UINT_PTR)1:NULL,0,NULL);
- if(th)CloseHandle(th);else updateEnd();
- InvalidateRect(window,NULL,FALSE);
-}
 static void bad(const wchar_t *msg){MessageBoxW(window,msg,L"PDFVectorTrim",MB_ICONINFORMATION|MB_OK);}
 static DWORD WINAPI reviewWorker(void *unused){
  (void)unused;
  Row *j=&jobs[idx];DWORD rc=1;wchar_t args[9000];
  if(comparable(j)&&!wcschr(j->original,'"')&&!wcschr(j->out,'"')&&runtime()&&
     SUCCEEDED(StringCchPrintfW(args,CNT(args),L"--compare \"%ls\" \"%ls\" %ls",j->original,j->out,j->hashPair)))
-  rc=executeScript(L"run.py",args,1);
+  rc=runEngine(args,1);
  PostMessageW(window,REVIEW_FINISH,rc,0);return 0;
 }
 static void startReview(void){
- if(phase!=DONE||upRunning||reviewBusy||!comparable(&jobs[idx]))return;
+ if(phase!=DONE||reviewBusy||!comparable(&jobs[idx]))return;
  reviewPath[0]=reviewError[0]=0;reviewBusy=1;
  HANDLE th=CreateThread(NULL,0,reviewWorker,NULL,0,NULL);
  if(th)CloseHandle(th);else PostMessageW(window,REVIEW_FINISH,1,0);
@@ -128,7 +108,7 @@ static void finishReview(HWND h,int rc){
   bad(L"已保存网页，请在副本所在的文件夹中打开对比页。");
 }
 static void begin(void){
- if(phase==BUSY||reviewBusy||upRunning||!files[0])return;
+ if(phase==BUSY||reviewBusy||!files[0])return;
  startJob(fileCount);
  InvalidateRect(window,NULL,FALSE);
  HANDLE th=CreateThread(NULL,0,worker,NULL,0,NULL);
@@ -166,11 +146,11 @@ static void pick(void){
 static void activate(HWND h,int id){
  const wchar_t *url=linkURL(id);
  if(url){
-  if(showHelp==2&&(INT_PTR)ShellExecuteW(h,L"open",url,NULL,NULL,SW_SHOWNORMAL)<=32)
+  if(showHelp==2&&!reviewBusy&&phase!=BUSY&&(INT_PTR)ShellExecuteW(h,L"open",url,NULL,NULL,SW_SHOWNORMAL)<=32)
    MessageBoxW(h,url,L"无法打开默认浏览器，请复制网址",MB_ICONINFORMATION|MB_OK);
   return;
  }
- if((reviewBusy||upRunning)&&id!=MINI&&id!=CLOSE_APP)return;
+ if(reviewBusy&&id!=MINI&&id!=CLOSE_APP)return;
  switch(id){
  case SELECT_PDF:if(phase==DONE){phase=HOME;showHelp=0;}else pick();break;
  case TO_AI:case TO_SVG:case TO_PPTX:if(phase==HOME)outputKind=id-TO_AI;break;
@@ -186,8 +166,7 @@ static void activate(HWND h,int id){
   if(phase==DONE&&!showHelp)idx=bound(idx+(id==NEXT?1:-1),num-1);
   break;
  case HELP:showHelp=showHelp==1?0:1;break;
- case UP_CHECK:checkUpdate(0);break;
- case UP_APPLY:checkUpdate(1);break;
+ case UP_CHECK:if(phase!=BUSY)showHelp=2;break;
  case BACK:showHelp=0;break;
  case MINI:ShowWindow(h,SW_MINIMIZE);break;
  case CLOSE_APP:SendMessageW(h,WM_CLOSE,0,0);return;
@@ -255,7 +234,6 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
  }
  case WM_KEYDOWN:
   if(reviewBusy)return 0;
-  if(upRunning&&wp!=VK_TAB&&wp!=VK_RETURN&&wp!=VK_SPACE)return 0;
   if(wp==VK_F1)activate(h,HELP);
   else if(wp==VK_TAB){focusId=tabNext(GetKeyState(VK_SHIFT)<0);hover=0;InvalidateRect(h,NULL,FALSE);}
   else if(wp==VK_ESCAPE){
@@ -264,11 +242,11 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
    else if(phase!=BUSY)DestroyWindow(h);
   }else if(wp==VK_LEFT||wp==VK_RIGHT)activate(h,wp==VK_LEFT?PREV:NEXT);
   else if(wp=='O'&&GetKeyState(VK_CONTROL)<0&&phase!=BUSY){showHelp=0;pick();InvalidateRect(h,NULL,FALSE);}
-  else if(wp==VK_RETURN||wp==VK_SPACE)activate(h,focusId?focusId:showHelp?BACK:SELECT_PDF);
+  else if((wp==VK_RETURN||wp==VK_SPACE)&&!(lp&(1L<<30)))activate(h,focusId?focusId:showHelp?BACK:SELECT_PDF);
   return 0;
  case WM_DROPFILES:{
   HDROP drop=(HDROP)wp;
-  if(phase==BUSY||reviewBusy||upRunning){DragFinish(drop);bad(L"当前任务正在处理，请等结束后再拖入下一组文件。");return 0;}
+  if(phase==BUSY||reviewBusy){DragFinish(drop);bad(L"当前任务正在处理，请等结束后再拖入下一组文件。");return 0;}
   UINT n=DragQueryFileW(drop,0xFFFFFFFF,NULL,0);wchar_t path[4096];int ok=n>0&&n<=24;files[0]=0;
   for(UINT i=0;ok&&i<n;i++){
    if(DragQueryFileW(drop,i,NULL,0)>=CNT(path)||!DragQueryFileW(drop,i,path,CNT(path))||!appendFile(path,(int)i))ok=0;
@@ -277,17 +255,12 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
  }
  case START:begin();return 0;
  case EVT:
-  if(upRunning){
-   updateEvent((unsigned)wp,(const wchar_t*)lp);
-   if(wp=='z')PostMessageW(h,UPDATE_EXIT,0,0);
-  }else receive((unsigned)wp,(const wchar_t*)lp);
+  receive((unsigned)wp,(const wchar_t*)lp);
   InvalidateRect(h,NULL,FALSE);return 0;
  case REVIEW_FINISH:finishReview(h,(int)wp);return 0;
- case UPDATE_FINISH:updateEnd();InvalidateRect(h,NULL,FALSE);return 0;
- case UPDATE_EXIT:DestroyWindow(h);return 0;
  case FINISH:finishJob((int)wp);InvalidateRect(h,NULL,FALSE);return 0;
  case WM_CLOSE:
-  if(phase==BUSY||reviewBusy||upRunning){bad(L"正在处理，请结束后再关闭窗口。");return 0;}
+  if(phase==BUSY||reviewBusy){bad(L"正在处理，请结束后再关闭窗口。");return 0;}
   DestroyWindow(h);return 0;
  case WM_DESTROY:PostQuitMessage(0);return 0;
  }
@@ -300,7 +273,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE prev,LPWSTR cmd,int show){
  if(!wcscmp(cmd,L"--self-test")){
   if(!initGfx())return 8;
   closeGfx();
-  return runtime()?(int)executeScript(L"run.py",L"--self-test",0):9;
+  return runtime()?(int)runEngine(L"--self-test",0):9;
  }
  /* Noninteractive integration test. Same pipeline, no Illustrator launch. */
  if(!wcsncmp(cmd,L"--no-open ",10)){
