@@ -2,7 +2,7 @@ name: Windows build and release
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/windows.yml', 'ci/latest.py', 'ci/release_package.py', 'ci/scan_release.py', 'VERSION', 'runtime.lock.json', 'app/**', 'core/**', 'tests/**', 'scripts/**']
+    paths: ['.github/workflows/windows.yml', 'ci/latest.py', 'ci/release_package.py', 'ci/scan_release.py', 'ci/defender.ps1', 'VERSION', 'runtime.lock.json', 'app/**', 'core/**', 'tests/**', 'scripts/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -59,8 +59,8 @@ jobs:
           retention-days: 1
   scan:
     needs: windows
-    runs-on: ubuntu-latest
-    timeout-minutes: 38
+    runs-on: windows-2025
+    timeout-minutes: 12
     outputs:
       zip_sha: ${{ steps.inspect.outputs.zip_sha }}
       exe_sha: ${{ steps.inspect.outputs.exe_sha }}
@@ -74,13 +74,17 @@ jobs:
         with:
           name: windows-candidate
           path: dist
-      - name: Scan ZIP, EXE and embedded files with official ClamAV databases
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: Verify and scan ZIP, EXE and embedded files with Microsoft Defender
         id: inspect
         env:
           BUILD_ZIP_SHA: ${{ needs.windows.outputs.zip_sha }}
           RUNTIME_SHA: ${{ needs.windows.outputs.runtime_sha }}
           RUNTIME_BYTES: ${{ needs.windows.outputs.runtime_bytes }}
-        run: python3 ci/scan_release.py
+        run: python ci/scan_release.py
   publish:
     needs: [windows, scan]
     runs-on: ubuntu-latest

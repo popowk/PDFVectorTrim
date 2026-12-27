@@ -38,6 +38,9 @@ jobs:
           echo "base=$(git rev-parse origin/main)" >> "$GITHUB_OUTPUT"
           git -c user.name=ci -c user.email=ci@localhost merge --no-commit --no-ff origin/main
           git diff --check origin/main --
+          if ! git diff --quiet origin/main -- ci/defender.ps1 ci/scan_release.py .github/workflows/windows.yml; then
+            echo 'check_scanner=true' >> "$GITHUB_OUTPUT"
+          fi
           if git diff --name-only origin/main -- | grep -Ev '^(README\.md|RELEASE\.md|docs/.*\.(md|png))$' > /dev/null; then
             echo 'code=true' >> "$GITHUB_OUTPUT"
           else
@@ -63,6 +66,14 @@ jobs:
           .\build\model-test.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -I -B -m unittest discover -s tests -p "test_*.py" -v
+      - name: Validate changes to the release inspector on a Windows runner
+        if: steps.source.outputs.check_scanner == 'true'
+        shell: pwsh
+        run: |
+          $env:BUILD_ZIP_SHA = (Get-FileHash dist/PDFVectorTrim-Windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $env:RUNTIME_SHA = (Get-FileHash build/runtime.bin -Algorithm SHA256).Hash.ToLowerInvariant()
+          $env:RUNTIME_BYTES = (Get-Item build/runtime.bin).Length
+          python ci/scan_release.py
       - name: Verify manual version page, Back, Esc and both Windows themes
         if: steps.source.outputs.code == 'true'
         shell: pwsh
@@ -109,7 +120,7 @@ jobs:
           git merge-base --is-ancestor "$TESTED_HEAD" FETCH_HEAD || exit 0
           # Changes with a new VERSION are already dispatched by ci/merge.py.
           git diff --quiet "$TESTED_BASE" FETCH_HEAD -- VERSION || exit 0
-          git diff --quiet "$TESTED_BASE" FETCH_HEAD -- ci/scan_release.py .github/workflows/windows.yml && exit 0
+          git diff --quiet "$TESTED_BASE" FETCH_HEAD -- ci/defender.ps1 ci/scan_release.py .github/workflows/windows.yml && exit 0
           version=$(git show FETCH_HEAD:VERSION | tr -d '\r\n')
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
           tag=$(git ls-remote --refs origin "refs/tags/v$version")

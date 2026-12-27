@@ -1,5 +1,4 @@
 """Read-only inspection of the exact Windows artifact before release."""
-from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
@@ -63,64 +62,32 @@ def stage(dist, dest, digest, payload_digest, length):
     if p != len(block):
         raise ValueError("Runtime bytes not accounted for")
     print("Prepared Windows ZIP, EXE and", count, "runtime members", flush=True)
-    return sum(f.stat().st_size > 0 for f in dest.rglob('*') if f.is_file())
+    return count + 2
 
 
-def check_summary(log, expected):
-    scanned = re.search(r'^Scanned files:\s*(\d+)\s*$', log, re.M)
-    if (not scanned or int(scanned[1]) < expected
-            or not re.search(r'^Infected files:\s*0\s*$', log, re.M)
-            or re.search(r'(^ERROR|\bFOUND\b|^Total errors:\s*[1-9])', log, re.M)):
-        raise RuntimeError("Incomplete or unsuccessful release scan")
+def snapshot(folder):
+    return {f.relative_to(folder): sha(f.read_bytes()) for f in folder.rglob('*') if f.is_file()}
 
 
-@contextmanager
-def definitions(image_id):
-    # A named volume is seeded with the signed databases from the image.
-    # FreshClam has no application mount and receives no repository secrets.
-    volume = subprocess.check_output(["docker", "volume", "create"], text=True).strip()
-    if not re.fullmatch(r'[a-f0-9]{64}', volume):
-        raise RuntimeError("Unexpected Docker volume name")
-    mount = f"type=volume,src={volume},dst=/var/lib/clamav"
-    try:
-        subprocess.run(["docker", "run", "--rm", "--security-opt=no-new-privileges",
-                        "--mount", mount, "--entrypoint", "freshclam", image_id,
-                        "--stdout"], check=True, timeout=240)
-        yield mount + ",readonly"
-    finally:
-        subprocess.run(["docker", "volume", "rm", volume], check=True, timeout=45)
+def scan(folder, expected):
+    before = snapshot(folder)
+    if len(before) != expected:
+        raise RuntimeError("Incomplete staging before scan")
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-File",
+                    str(ROOT / "ci" / "defender.ps1"), str(folder)],
+                   check=True, timeout=480)
+    if snapshot(folder) != before:
+        raise RuntimeError("A staged file was removed or changed during the scan")
 
 
 def main():
     dist = ROOT / "dist"
     digest = os.environ["BUILD_ZIP_SHA"]
     with tempfile.TemporaryDirectory(prefix="scan-pdfvectortrim-") as d:
-        expected = stage(dist, Path(d), digest, os.environ["RUNTIME_SHA"],
+        folder = Path(d)
+        expected = stage(dist, folder, digest, os.environ["RUNTIME_SHA"],
                          int(os.environ["RUNTIME_BYTES"]))
-        # Pull the official image with its regularly updated signature databases.
-        # No credentials, workspace, or network inside the scanning container.
-        image = "clamav/clamav:1.5"
-        subprocess.run(["docker", "pull", image], check=True)
-        image_id = subprocess.check_output(["docker", "image", "inspect", "--format",
-                                            "{{.Id}}", image], text=True).strip()
-        if not re.fullmatch('sha256:[a-f0-9]{64}', image_id):
-            raise RuntimeError("Unexpected image identifier")
-        args = ["docker", "run", "--rm", "--network=none", "--read-only",
-                "--cap-drop=ALL", "--security-opt=no-new-privileges",
-                "--user", f"{os.getuid()}:{os.getgid()}",
-                "--mount", f"type=bind,src={d},dst=/scan,readonly",
-                "--tmpfs", "/tmp:rw,noexec,nosuid,size=2048m", "--entrypoint", "clamscan",
-                image_id, "--recursive", "--infected", "--stdout", "--official-db-only=yes",
-                "--fail-if-cvd-older-than=7", "--alert-exceeds-max=yes",
-                "--max-filesize=256M", "--max-scansize=3800M", "--max-files=100000",
-                "--max-scantime=1050000", "/scan"]
-        with definitions(image_id) as mount:
-            args[3:3] = ["--mount", mount]
-            run = subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                 timeout=1800)
-            print(run.stdout, flush=True)
-            run.check_returncode()
-            check_summary(run.stdout, expected)
+        scan(folder, expected)
     binary = verify_package(dist, digest)
     if "GITHUB_OUTPUT" in os.environ:
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
