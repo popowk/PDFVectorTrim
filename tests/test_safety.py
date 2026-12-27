@@ -56,13 +56,22 @@ class SafetyTests(TestCase):
                      mock.patch.object(scan_release.shutil,'copyfile'):
                     self.assertRaisesRegex(ValueError,reason,scan_release.stage,ROOT,Path(d),'',u.sha(block),len(block))
 
-    def test_release_scan_prevents_incomplete_publish(self):
-        clean = 'Scanned files: 253\nInfected files: 0\n'
-        scan_release.check_summary(clean, 253)
-        for result in ('', clean.replace('253','252'), clean.replace(': 0',': 1'),
-                       clean + 'ERROR: unreadable\n', clean+'x: risk FOUND\n',
-                       clean+'Total errors: 1\n'):
-            self.assertRaises(RuntimeError, scan_release.check_summary, result, 253)
+    def test_release_scan_requires_all_files_and_success(self):
+        with tempfile.TemporaryDirectory() as path:
+            folder = Path(path)
+            entry = folder / 'example.txt'
+            entry.write_bytes(b'original')
+            with mock.patch.object(scan_release.subprocess, 'run') as scanner:
+                self.assertRaises(RuntimeError, scan_release.scan, folder, 2)
+                scanner.assert_not_called()
+                scan_release.scan(folder, 1)
+                self.assertTrue(scanner.call_args.kwargs['check'])
+                scanner.side_effect = subprocess.CalledProcessError(1, 'scanner')
+                self.assertRaises(subprocess.CalledProcessError, scan_release.scan, folder, 1)
+                scanner.side_effect = lambda *a, **k: entry.write_bytes(b'modified')
+                self.assertRaises(RuntimeError, scan_release.scan, folder, 1)
+                scanner.side_effect = lambda *a, **k: entry.unlink()
+                self.assertRaises(RuntimeError, scan_release.scan, folder, 1)
 
     @unittest.skipUnless((ROOT / 'dist' / u.ARCHIVE).exists(), 'build ZIP first')
     def test_scan_on_actual_build(self):
